@@ -86,6 +86,42 @@ swiftc hello.swift -o hello
 scp hello your-mavericks-system:
 ```
 
+### With CMake
+
+Either toolchain package carries a CMake package, `MavergreenSwift`, which builds Swift frameworks and
+programs for 10.9 with that toolchain's `swiftc`, with the Ninja generator:
+
+```cmake
+project(MyApp LANGUAGES C OBJC)
+find_package(MavergreenSwift CONFIG REQUIRED)
+
+mavergreen_swift_framework(Engine SOURCES Engine/Engine.swift UMBRELLA_HEADER Engine/Engine.h)
+add_executable(myapp main.m)
+target_link_libraries(myapp PRIVATE "-framework Foundation")
+mavergreen_swift_link(myapp Engine)   # main.m: #import "Engine-Swift.h"
+```
+
+```sh
+cmake -G Ninja -DCMAKE_PREFIX_PATH=/usr/local/mavergreen/swift-toolchain-cross \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET=10.9 -DCMAKE_OSX_ARCHITECTURES=x86_64 -S . -B build
+```
+
+On Mavericks the prefix is `/usr/local/mavergreen/swift-toolchain`.
+
+- `mavergreen_swift_framework(<target> SOURCES <swift>... UMBRELLA_HEADER <h> [MODULE_NAME <M>] [BRIDGING_HEADER <h>] [LINK <target>...])`
+  builds `<M>.framework`. Its Swift sees its own umbrella header, and its generated Objective-C header is
+  `Headers/<M>-Swift.h`. Its install name is `@rpath/<M>.framework/Versions/A/<M>`, and its rpaths are the
+  installed runtime's and `@loader_path/../Frameworks`. Copying it into an app bundle is up to you.
+- `mavergreen_swift_executable(<target> SOURCES <swift>... [PARSE_AS_LIBRARY] [LINK <target>...])` builds a
+  Swift program. Give `PARSE_AS_LIBRARY` when its entry point is `@main` or `@NSApplicationMain` in a file
+  not named `main.swift`.
+- `mavergreen_swift_link(<target> <framework>)` lets an Objective-C or C target include the framework's
+  headers and link it, with the same rpaths.
+
+`find_package(MavergreenSwift 6.4)` asks for at least that Swift version. Objective-C++ that imports a
+generated header with `-fmodules` doesn't build against the 10.9 SDK with clang 22 yet, because of a module
+cycle between `Darwin` and libc++'s `string.h`. Compile it with `-fno-cxx-modules`.
+
 ### From post-Mavericks-pre-Silicon
 
 Install the matching [Swift.org toolchain](https://swift.org/install/).

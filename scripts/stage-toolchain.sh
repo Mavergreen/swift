@@ -19,7 +19,8 @@
 #          staged toolchain --stdlib names), in lib/swift/apinotes,
 #          the resource dir's apinotes the driver reads without a flag (skipped with the overlays under --overlays-optional);
 #          the swiftc and ld wrappers; shipyard's SDK fetcher and the two scripts it sources; clang's
-#          clang.cfg and clang++.cfg. STAGE_HOST x86_64 (the default) is the native toolchain,
+#          clang.cfg and clang++.cfg; the CMake package MavergreenSwift (toolchain/cmake) in
+#          share/cmake/MavergreenSwift, where find_package looks under a CMAKE_PREFIX_PATH entry. STAGE_HOST x86_64 (the default) is the native toolchain,
 #          swift-toolchain; arm64 the cross toolchain, swift-toolchain-cross. Everything but what each
 #          host's build makes itself (the three binaries, clang's headers, the helper outputs) is the same
 #          bytes in both. <out-dir> persists between builds, so its usr/ is removed first;
@@ -153,6 +154,9 @@ for f in "$SB"/share/swift/diagnostics/*.db "$SB"/share/swift/diagnostics/*.stri
          "$SB"/share/swift/diagnostics/*.yaml; do
   if [ -f "$f" ]; then cp "$f" "$P/share/swift/diagnostics/"; fi
 done
+mkdir -p "$P/share/cmake/MavergreenSwift"
+cp "$HERE/toolchain/cmake/MavergreenSwiftConfig.cmake" "$HERE/toolchain/cmake/MavergreenSwiftConfigVersion.cmake" \
+  "$P/share/cmake/MavergreenSwift/"
 cp "$HERE/LICENSE" "$P/share/doc/LICENSE.txt"
 cp "$W/llvm-project/llvm/LICENSE.TXT" "$P/share/doc/LICENSE-LLVM.txt"
 cp "$HERE/NOTICE" "$P/share/doc/NOTICE"

@@ -14,7 +14,8 @@
 #   fetch-recaulk.sh prints) go to lib/recaulk with its version, which must be pins.env's RECAULK_VERSION;
 #   its dispatch/dispatch.h and pthread/qos.h go to lib/swift/recaulk-importer, with the module map that
 #   lists them and the same VERSION, and Dispatch.apinotes, Foundation.apinotes and CoreGraphics.apinotes
-#   (overlay-sources.sh's) to lib/swift/apinotes.
+#   (overlay-sources.sh's) to lib/swift/apinotes, and the CMake package (toolchain/cmake) to
+#   share/cmake/MavergreenSwift.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -125,6 +126,7 @@ want="$(printf '%s\n' "$P/bin/clang" "$P/bin/clang.cfg" "$P/bin/clang++.cfg" "$P
   "$P/lib/swift/macosx/libswiftFoundation.dylib" \
   "$P/lib/swift/shims/module.modulemap" "$P/libexec/mavergreen-swift/fetch_sdk.sh" "$P/libexec/mavergreen-swift/ld" \
   "$P/libexec/mavergreen-swift/mavericks_fetch.sh" "$P/libexec/mavergreen-swift/sdk-pins.sh" \
+  "$P/share/cmake/MavergreenSwift/MavergreenSwiftConfig.cmake" "$P/share/cmake/MavergreenSwift/MavergreenSwiftConfigVersion.cmake" \
   "$P/share/doc/LICENSE-LLVM.txt" "$P/share/doc/LICENSE.txt" "$P/share/doc/NOTICE" \
   "$P/share/swift/compatibility-symbols" "$P/share/swift/diagnostics/en.db" "$P/share/swift/diagnostics/en.strings" | sort)"
 [ "$got" = "$want" ] || fail "payload is
@@ -153,6 +155,9 @@ for an in Dispatch Foundation CoreGraphics; do
 done
 for c in clang.cfg clang++.cfg; do
   cmp -s "$REPO/toolchain/clang.cfg" "$T/out/$P/bin/$c" || fail "bin/$c is not toolchain/clang.cfg"
+done
+for c in MavergreenSwiftConfig.cmake MavergreenSwiftConfigVersion.cmake; do
+  cmp -s "$REPO/toolchain/cmake/$c" "$T/out/$P/share/cmake/MavergreenSwift/$c" || fail "share/cmake/MavergreenSwift/$c is not toolchain/cmake/$c"
 done
 # clang links Recaulk through its cfg (link-only, relative to the cfg's directory), once: the archive is where
 # the cfg says, and the linker wrapper that adds it for swiftc is not clang's linker.
