@@ -175,7 +175,7 @@ done
 #       conformances; 0027 no URL person-name components (10.11); 0028 DateInterval bridges to no class (10.12);
 #       0029 no URLQueryItem (10.10); 0030 no URLComponents string or ranges (10.10, 10.11); 0031 no ISO 8601 JSON
 #       dates (10.12); 0032 JSON fragments: written under #available(macOS 10.15) or thrown below, read with
-#       .allowFragments; 0033 no post-10.9 NSURL API; 0034 no post-10.9 NSString API; 0035 no 10.13 Progress
+#       .allowFragments; 0033 no post-10.9 NSURL API; 0034 no post-10.9 NSString API (0062 restores localizedLowercase, localizedUppercase and localizedCapitalized from NSString's 10.8 *WithLocale: methods); 0035 no 10.13 Progress
 #       properties; 0036 no 10.15 URLRequest constraints; 0037 no 10.12 or 10.15 URLSession extensions; 0038 no
 #       URLCache directory initializer (10.15); 0039 no NSError user-info provider (10.11) or 10.15 keys;
 #       0040 NSValue and IndexPath use 10.9's getValue: and getIndexes:; 0041 Data names NSFoundationVersionNumber
@@ -208,7 +208,7 @@ done
 #       10.12 names (.sourceOver), and +[NSImage imageNamed:] returning an NSImage and taking an NSImageName.
 OVERLAY_PATCHES="0001 0002 0003 0004 0005 0006 0008 0009 0010 0011 0012 0013 0014 0015 0016 0017 0018 0019 0020 0021
   0022 0023 0024 0025 0026 0027 0028 0029 0030 0031 0032 0033 0034 0035 0036 0037 0038 0039 0040 0041 0043
-  0044 0045 0046 0047 0048 0049 0050 0051 0052 0053 0054 0055 0056 0057 0058 0059 0060 0061"
+  0044 0045 0046 0047 0048 0049 0050 0051 0052 0053 0054 0055 0056 0057 0058 0059 0060 0061 0062"
 PATCHES_DIR="$HERE/patches/overlays"
 UNLISTED="$(runtime_patches_unlisted "$PATCHES_DIR" $OVERLAY_PATCHES)" || {
   [ -z "$UNLISTED" ] || printf '%s\n' "$UNLISTED" >&2
@@ -281,7 +281,7 @@ fmark 0030 stdlib/public/Darwin/Foundation/URLComponents.swift "Mavericks: no st
 fmark 0031 stdlib/public/Darwin/Foundation/JSONEncoder.swift "Mavericks: no iso8601: it formats with ISO8601DateFormatter" "foundation-json-no-iso8601-dates"
 fmark 0032 stdlib/public/Darwin/Foundation/JSONEncoder.swift "Mavericks: JSONSerialization writes a top-level fragment (a" "foundation-json-fragments-on-10.9"
 fmark 0033 stdlib/public/Darwin/Foundation/URL.swift "Mavericks: no init(fileURLWithPath:isDirectory:relativeTo:) or" "foundation-url-no-post-10.9-nsurl-api"
-fmark 0034 stdlib/public/Darwin/Foundation/NSStringAPI.swift "Mavericks: no localizedCapitalized: NSString's" "foundation-string-no-post-10.9-nsstring-api"
+fmark 0034 stdlib/public/Darwin/Foundation/NSStringAPI.swift "Mavericks: no localizedStandardContains(_:): NSString's" "foundation-string-no-post-10.9-nsstring-api"
 fmark 0035 stdlib/public/Darwin/Foundation/Progress.swift "Mavericks: no estimatedTimeRemaining, throughput," "foundation-progress-no-10.13-properties"
 fmark 0036 stdlib/public/Darwin/Foundation/URLRequest.swift "Mavericks: no allowsExpensiveNetworkAccess or" "foundation-url-request-no-network-access-constraints"
 fmark 0037 stdlib/public/Darwin/Foundation/URLSession.swift "Mavericks: no URLSessionWebSocketTask (10.15) or" "foundation-url-session-no-10.12-or-10.15-extensions"
@@ -308,6 +308,7 @@ fmark 0058 apinotes/AppKit.apinotes "Mavericks: makeViewWithIdentifier:owner: is
 fmark 0059 apinotes/AppKit.apinotes "Mavericks: the view frame and font set notifications are NSView's and NSFont's" "appkit-apinotes-view-frame-and-font-set-notifications"
 fmark 0060 apinotes/AppKit.apinotes "Mavericks: AppKit's option sets and enums are nested" "appkit-apinotes-nested-option-sets-and-enums"
 fmark 0061 apinotes/AppKit.apinotes "Mavericks: AppKit's string types are nested" "appkit-apinotes-nested-string-types"
+fmark 0062 stdlib/public/Darwin/Foundation/NSStringAPI.swift "Mavericks: localizedLowercase is lowercased(with: Locale.current)" "foundation-string-localized-case-from-the-10.8-locale-methods"
 cp "$P/ObjectiveC.swift" "$OUT/ObjectiveC/"
 for f in $DFILES; do cp "$PD/$f" "$OUT/Dispatch/"; done
 cp "$PS/DispatchOverlayShims.h" "$OUT/Dispatch/shims/"

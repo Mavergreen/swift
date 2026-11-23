@@ -189,6 +189,25 @@ func stringAPI() {
   check(s == "007", "stringAPI: String(format: %03d, 7) is \(s)")
 }
 
+// --- localizedLowercase, Uppercase and Capitalized: NSString's 10.8 *WithLocale: methods, called with the current locale
+func localizedCase() {
+  // The literals hold for every locale but Turkish, Azeri and Lithuanian, whose case mappings differ (dotted
+  // and dotless i); a host in one of those is not the locale these literals describe, so they are skipped there.
+  let lang = Locale.current.languageCode ?? ""
+  if !["tr", "az", "lt"].contains(lang) {
+    check("ÉCOLE".localizedLowercase == "école", "localizedCase: ÉCOLE.localizedLowercase is \("ÉCOLE".localizedLowercase)")
+    check("straße".localizedUppercase == "STRASSE", "localizedCase: straße.localizedUppercase is \("straße".localizedUppercase)")
+    check("hello wORLD".localizedCapitalized == "Hello World", "localizedCase: hello wORLD.localizedCapitalized is \("hello wORLD".localizedCapitalized)")
+  }
+  // This loop checks parity only: each property against the method it is defined by, in the same locale. It
+  // cannot show the mapping is right (the literals above do), only that the property asks for the current locale.
+  for s in ["ÉCOLE", "İstanbul", "ǅ"] {
+    check(s.localizedLowercase == s.lowercased(with: .current), "localizedCase: \(s).localizedLowercase differs from lowercased(with: .current)")
+    check(s.localizedUppercase == s.uppercased(with: .current), "localizedCase: \(s).localizedUppercase differs from uppercased(with: .current)")
+    check(s.localizedCapitalized == s.capitalized(with: .current), "localizedCase: \(s).localizedCapitalized differs from capitalized(with: .current)")
+  }
+}
+
 // --- CGRectNull and CGRectInfinite, by the names later SDKs give them
 func cgRectConstants() {
   check(CGRect.null.isNull, "cgRectConstants: CGRect.null is not null")
@@ -198,7 +217,7 @@ func cgRectConstants() {
 }
 
 overlayDylibs(); bridgingBothWays(); bridgingCopiesMutable(); errorRoundTrip(); errorDescription()
-codableJSON(); codablePlist(); decodingErrors(); urlNonASCII(); dateCalendar(); fileManager(); stringAPI()
+codableJSON(); codablePlist(); decodingErrors(); urlNonASCII(); dateCalendar(); fileManager(); stringAPI(); localizedCase()
 cgRectConstants()
 if failures > 0 { print("foundation_overlay_test FAILED (\(failures))"); exit(1) }
 print("foundation_overlay_test: OK")

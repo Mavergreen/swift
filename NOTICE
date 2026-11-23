@@ -111,6 +111,8 @@ SWIFT40_SHA), under the same license (Apache License v2.0 with Runtime Library E
   0061  AppKit.apinotes: AppKit's string types are nested in their classes
         (NSImage.Name, NSNib.Name, NSFontDescriptor.AttributeName), as later SDKs'
         API notes nest them.
+  0062  String.localizedLowercase, .localizedUppercase and .localizedCapitalized are
+        restored on 10.9, backed by NSString's 10.8 *WithLocale: methods.
 
 The CoreFoundation, CoreGraphics and Foundation overlays' sources (their Swift files,
 BundleLookup.mm, DataThunks.m) and shims headers are from swift-5.4-RELEASE's

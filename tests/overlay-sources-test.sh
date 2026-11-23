@@ -196,7 +196,7 @@ omark 0030 Foundation/URLComponents.swift "Mavericks: no string: NSURLComponents
 omark 0031 Foundation/JSONEncoder.swift "Mavericks: no iso8601: it formats with ISO8601DateFormatter"
 omark 0032 Foundation/JSONEncoder.swift "Mavericks: JSONSerialization writes a top-level fragment (a"
 omark 0033 Foundation/URL.swift "Mavericks: no init(fileURLWithPath:isDirectory:relativeTo:) or"
-omark 0034 Foundation/NSStringAPI.swift "Mavericks: no localizedCapitalized: NSString's"
+omark 0034 Foundation/NSStringAPI.swift "Mavericks: no localizedStandardContains(_:): NSString's"
 omark 0035 Foundation/Progress.swift "Mavericks: no estimatedTimeRemaining, throughput,"
 omark 0036 Foundation/URLRequest.swift "Mavericks: no allowsExpensiveNetworkAccess or"
 omark 0037 Foundation/URLSession.swift "Mavericks: no URLSessionWebSocketTask (10.15) or"
@@ -242,8 +242,8 @@ echo "-- nor calls a method or names a constant the patches remove, outside a co
 # 10.10-and-later NSURL, NSString, NSCoder, NSKeyedUnarchiver, NSUndoManager, NSProgress, NSURLRequest, NSURLCache,
 # NSError and NSURLComponents API; 10.13's getValue:size: and 10.11's NSFoundationVersionNumber10_11_Max; Combine's coders.
 gone='failWithError|userInfoValueProvider|getValue\([^)]*size:|NSFoundationVersionNumber10_11_Max|checkPromisedItemIsReachable'
-gone="$gone"'|promisedItemResourceValues|allowsExpensiveNetworkAccess|allowsConstrainedNetworkAccess|localizedCapitalized'
-gone="$gone"'|localizedUppercase|localizedLowercase|localizedStandardContains|estimatedTimeRemaining|fileTotalCount|fileCompletedCount'
+gone="$gone"'|promisedItemResourceValues|allowsExpensiveNetworkAccess|allowsConstrainedNetworkAccess'
+gone="$gone"'|localizedStandardContains|estimatedTimeRemaining|fileTotalCount|fileCompletedCount'
 gone="$gone"'|resolvingAliasFileAt|dataRepresentation|fileURLWithPath: [^)]*relativeTo|directory: URL|queryItems|QueryItems'
 gone="$gone"'|rangeOf(Fragment|Host|Password|Path|Port|Query|Scheme|User)|unarchivedObject|unarchiveTopLevelObjectWithData'
 gone="$gone"'|decodeTopLevelDecodable|getIndexes\([^)]*range:|registerUndo\(withTarget|TopLevelEncoder|TopLevelDecoder'
@@ -293,6 +293,9 @@ omark 0059 apinotes/AppKit.apinotes "Mavericks: the view frame and font set noti
 omark 0060 apinotes/AppKit.apinotes "Mavericks: AppKit's option sets and enums are nested in the classes they belong to"
 omark 0061 apinotes/AppKit.apinotes "Mavericks: AppKit's string types are nested in the classes they belong to"
 omark 0061 apinotes/AppKit.apinotes "Mavericks: the font family attribute is NSFontDescriptor.AttributeName's family"
+omark 0062 Foundation/NSStringAPI.swift "Mavericks: localizedLowercase is lowercased(with: Locale.current)"
+omark 0062 Foundation/NSStringAPI.swift "Mavericks: localizedUppercase is uppercased(with: Locale.current)"
+omark 0062 Foundation/NSStringAPI.swift "Mavericks: localizedCapitalized is capitalized(with: Locale.current)"
 
 echo "-- no laid-out AppKit source names what 10.9 lacks, outside a comment"
 gone='PlaygroundQuickLook|NSTouchBarItem|NSAppKitVersion|NSFont\.Weight|NSWindow\.(Level|Depth)|NSLayoutConstraint\.Priority'

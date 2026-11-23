@@ -1,0 +1,41 @@
+--- stdlib/public/Darwin/Foundation/NSStringAPI.swift
++++ stdlib/public/Darwin/Foundation/NSStringAPI.swift
+@@ -573,7 +573,11 @@
+ 
+   /// A capitalized representation of the string that is produced
+   /// using the current locale.
+-  // Mavericks: no localizedCapitalized: NSString's localizedCapitalizedString is 10.11, which the 10.9 SDK does not declare; a Recaulk declaration of it would restore this
++  // Mavericks: localizedCapitalized is capitalized(with: Locale.current), which is NSString's capitalizedStringWithLocale: (10.8) called with the current locale, as NSString documents localizedCapitalizedString (10.11) to be; the overlay backs it itself, so it is 10.9
++  @available(macOS 10.9, iOS 9.0, *)
++  public var localizedCapitalized: String {
++    return capitalized(with: Locale.current)
++  }
+ 
+   // - (NSString *)capitalizedStringWithLocale:(Locale *)locale
+ 
+@@ -921,7 +925,11 @@
+ 
+   /// A lowercase version of the string that is produced using the current
+   /// locale.
+-  // Mavericks: no localizedLowercase: NSString's localizedLowercaseString is 10.11, which the 10.9 SDK does not declare; a Recaulk declaration of it would restore this
++  // Mavericks: localizedLowercase is lowercased(with: Locale.current), which is NSString's lowercaseStringWithLocale: (10.8) called with the current locale, as NSString documents localizedLowercaseString (10.11) to be; the overlay backs it itself, so it is 10.9
++  @available(macOS 10.9, iOS 9.0, *)
++  public var localizedLowercase: String {
++    return lowercased(with: Locale.current)
++  }
+ 
+   // - (NSString *)lowercaseStringWithLocale:(Locale *)locale
+ 
+@@ -1153,7 +1161,11 @@
+ 
+   /// An uppercase version of the string that is produced using the current
+   /// locale.
+-  // Mavericks: no localizedUppercase: NSString's localizedUppercaseString is 10.11, which the 10.9 SDK does not declare; a Recaulk declaration of it would restore this
++  // Mavericks: localizedUppercase is uppercased(with: Locale.current), which is NSString's uppercaseStringWithLocale: (10.8) called with the current locale, as NSString documents localizedUppercaseString (10.11) to be; the overlay backs it itself, so it is 10.9
++  @available(macOS 10.9, iOS 9.0, *)
++  public var localizedUppercase: String {
++    return uppercased(with: Locale.current)
++  }
+ 
+   // - (NSString *)uppercaseStringWithLocale:(Locale *)locale
+ 
