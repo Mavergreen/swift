@@ -1,0 +1,13 @@
+--- stdlib/public/Darwin/AppKit/NSGraphics.swift
++++ stdlib/public/Darwin/AppKit/NSGraphics.swift
+@@ -105,7 +105,9 @@
+     precondition(NSGraphicsContext.current != nil,
+                  "There must be a set current NSGraphicsContext")
+     let rects = map { $0.0 }
+-    let colors = map { $0.1 }
++    // Mavericks: 10.9 declares NSRectFillListWithColorsUsingOperation's colors with no nullability, so it takes
++    // optional NSColors; later SDKs' nonnull array takes NSColors
++    let colors: [NSColor?] = map { $0.1 }
+     let count = rects.count
+     guard count > 0 else { return }
+     rects.withUnsafeBufferPointer { rectBufferPointer in

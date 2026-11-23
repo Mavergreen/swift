@@ -1,8 +1,8 @@
 #!/bin/sh
 # platform: host-agnostic -- python3 (gyb), patch, cp
-#   usage: overlay-sources.sh <tree-6.2> <tree-5.4> <tree-4.0> <swift-tree> <gyb> <out>
+#   usage: overlay-sources.sh <tree-6.2> <tree-5.4> <tree-5.2.5> <tree-4.0> <swift-tree> <gyb> <out>
 #          Lays out the overlays' sources, replacing whatever <out> held, from the pinned trees build.sh
-#          fetches (pins.env's SWIFT62_SHA, SWIFT54_SHA and SWIFT40_SHA; spec: "The overlays"):
+#          fetches (pins.env's SWIFT62_SHA, SWIFT54_SHA, SWIFT525_SHA and SWIFT40_SHA; spec: "The overlays"):
 #            <out>/Darwin/: 6.2's stdlib/public/Platform files that its CMakeLists.txt compiles into
 #              swiftDarwin -- Platform.swift, TiocConstants.swift, POSIXError.swift, MachError.swift, and
 #              tgmath.swift and Darwin.swift, from their .gyb by <gyb> (the 6.4.1 tree's utils/gyb, as the
@@ -47,10 +47,15 @@
 #              10.9's SDK predates Swift and has no API notes; swift-4.0's are the last that name the
 #              Objective-C spellings 10.9 declares, and the clang importer reads them as -iapinotes-modules,
 #              beside Dispatch.apinotes.
+#            <out>/AppKit/: 5.2.5's stdlib/public/Darwin/AppKit -- AppKit, AppKit_FoundationExtensions, NSError,
+#              NSEvent, NSGraphics and NSOpenGL.swift, every source its CMakeLists.txt compiles but the install-name
+#              magic symbols (the install name is @rpath already) -- patched. 5.4 has no AppKit overlay; 5.2.5 is the
+#              last tree that does. It imports no SwiftShims header, so it has no shims/.
+#            <out>/apinotes/AppKit.apinotes: <tree-4.0>'s, patched, beside the others.
 #   Env: PYTHON (gyb's python, default python3: build.sh names the one CMake found).
 set -eu
-[ $# -eq 6 ] || { echo "usage: overlay-sources.sh <tree-6.2> <tree-5.4> <tree-4.0> <swift-tree> <gyb> <out>" >&2; exit 2; }
-T62="$1"; T54="$2"; T40="$3"; TSW="$4"; GYB="$5"; OUT="$6"
+[ $# -eq 7 ] || { echo "usage: overlay-sources.sh <tree-6.2> <tree-5.4> <tree-5.2.5> <tree-4.0> <swift-tree> <gyb> <out>" >&2; exit 2; }
+T62="$1"; T54="$2"; T525="$3"; T40="$4"; TSW="$5"; GYB="$6"; OUT="$7"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 . "$HERE/lib.sh"   # -> patch_source, runtime_patches_unlisted
 PLAT="$T62/stdlib/public/Platform"
@@ -66,6 +71,8 @@ FSHIMS="FoundationOverlayShims.h FoundationShimSupport.h NSCalendarShims.h NSCha
   NSDictionaryShims.h NSErrorShims.h NSFileManagerShims.h NSIndexPathShims.h NSIndexSetShims.h NSKeyedArchiverShims.h
   NSLocaleShims.h NSTimeZoneShims.h NSUndoManagerShims.h"
 CGFILES="CoreGraphics.swift Private.swift"
+AK525="$T525/stdlib/public/Darwin/AppKit"
+AKFILES="AppKit.swift AppKit_FoundationExtensions.swift NSError.swift NSEvent.swift NSGraphics.swift NSOpenGL.swift"
 FFILES=""
 for f in "$DARWIN54/Foundation"/*.swift; do
   case "${f##*/}" in
@@ -77,11 +84,12 @@ done
 FFILES="$FFILES BundleLookup.mm DataThunks.m"
 for f in "$DARWIN54/CoreFoundation/CoreFoundation.swift" "$DARWIN54/CoreGraphics/CGFloat.swift.gyb" "$DARWIN54/Foundation/NSValue.swift.gyb" \
          "$DARWIN54/Foundation/BundleLookup.mm" "$DARWIN54/Foundation/DataThunks.m" "$GYB54" \
-         "$T40/apinotes/Foundation.apinotes" "$T40/apinotes/CoreGraphics.apinotes"; do
+         "$T40/apinotes/Foundation.apinotes" "$T40/apinotes/CoreGraphics.apinotes" "$T40/apinotes/AppKit.apinotes"; do
   [ -f "$f" ] || { echo "overlay-sources.sh: no $f" >&2; exit 1; }
 done
 for f in $CFSHIMS $FSHIMS; do [ -f "$SHIMS54/$f" ] || { echo "overlay-sources.sh: no $SHIMS54/$f" >&2; exit 1; }; done
 for f in $CGFILES; do [ -f "$DARWIN54/CoreGraphics/$f" ] || { echo "overlay-sources.sh: no $DARWIN54/CoreGraphics/$f" >&2; exit 1; }; done
+for f in $AKFILES; do [ -f "$AK525/$f" ] || { echo "overlay-sources.sh: no $AK525/$f" >&2; exit 1; }; done
 for f in "$PLAT/Platform.swift" "$PLAT/TiocConstants.swift" "$PLAT/POSIXError.swift" "$PLAT/MachError.swift" \
          "$PLAT/tgmath.swift.gyb" "$PLAT/Darwin.swift.gyb" "$OBJC" "$SHIM" "$APN" "$GYB" "$DSHIM"; do
   [ -f "$f" ] || { echo "overlay-sources.sh: no $f" >&2; exit 1; }
@@ -94,7 +102,7 @@ done
 # so the sources (never the compiled bytes) differed between build roots.
 PYTHONHASHSEED=0; export PYTHONHASHSEED
 rm -rf "$OUT"; mkdir -p "$OUT/Darwin" "$OUT/ObjectiveC/shims" "$OUT/Dispatch/shims" "$OUT/apinotes" "$OUT/.patch" \
-  "$OUT/CoreFoundation/shims" "$OUT/CoreGraphics" "$OUT/Foundation/shims"
+  "$OUT/CoreFoundation/shims" "$OUT/CoreGraphics" "$OUT/Foundation/shims" "$OUT/AppKit"
 
 cp "$PLAT/Platform.swift" "$PLAT/TiocConstants.swift" "$PLAT/POSIXError.swift" "$PLAT/MachError.swift" "$OUT/Darwin/"
 for g in tgmath Darwin; do
@@ -105,7 +113,8 @@ done
 # Patches are -p0 from a tree root, applied to a copy of the file at its own path (the tree stays
 # upstream's bytes), in OVERLAY_PATCHES' order; a patch the list lacks fails, as build.sh's runtime ones do.
 # 0001 is from the 5.4 root; 0002's file is in the SWIFT_SHA tree (<swift-tree>), not the 5.4 one, so both
-# copies sit under one scratch root, $OUT/.patch, each at its own tree-relative path.
+# copies sit under one scratch root, $OUT/.patch, each at its own tree-relative path (5.2.5's AppKit and the 4.0
+# tree's API notes too: no two trees' files share a path).
 #  0001 hash is a method -- the 10.9 SDK's NSObject declares -hash a method, later SDKs a @property, so
 #       `hash` becomes `hash()` three times.
 #  0002 apinotes -- Dispatch.apinotes: NoEscape on parameter 1 of dispatch_sync and dispatch_barrier_sync (10.9's
@@ -178,9 +187,28 @@ done
 #       that stdlib's copy) hands the initializer's closure nil buffers, whose base addresses 5.4's in-place
 #       bridges, conditional and forced, force-unwrapped: a trap on every {} JSONDecoder reads.
 #  0042 is retired: Recaulk declares -[NSObject init] nonnull, so an untyped let of its result is not optional.
+#  0049 .. 0061 AppKit -- 5.2.5's sources and swift-4.0's AppKit.apinotes. NSGraphics.swift's fill, frame and clip
+#       are kept; the rest is kept where 10.9 declares what it calls, as a typecheck against an AppKit SDK view
+#       shows (but for the two facts named below), and removed, its comment naming what would restore it, where not:
+#       0049 no playground quick looks (deprecated since Swift 4.2; NSCursor's reads a getter 10.9 declares a method);
+#       0050 NSApplicationMain's argv is 10.9's, whose elements are optional; 0051 no numeric RawRepresentable
+#       conformances (10.9 declares none of the seven a Swift wrapper type); 0052 no URL resource thumbnails (10.10);
+#       0053 the grays fill draws through the context's graphicsPort, 10.9 having no cgContext, and saves and
+#       restores the CGContext by its C functions, which 10.9 gives no Swift names; 0054 no NSWindow.Depth (10.9's
+#       NSWindowDepth is a plain int); 0055 no NSAnimationEffect.show (10.9's NSAnimationEffect is a plain
+#       NSUInteger, so the extension would be UInt's); 0057 the colors fill passes 10.9's list of optional NSColors.
+#       The API notes: 0056 makes the C functions the overlay wraps (__NSRectFillUsingOperation and the rest)
+#       SwiftPrivate, as later SDKs' notes do; 0058, 0059, 0060 and 0061 give the Swift names later SDKs' notes give
+#       and their clients spell: makeView(withIdentifier:owner:), NSView.frameDidChangeNotification and
+#       NSFont.fontSetChangedNotification, the option sets and enums nested in their classes (NSEvent.ModifierFlags,
+#       NSWindow.StyleMask, ...), and the string types (NSImage.Name, NSNib.Name, NSFontDescriptor.AttributeName and
+#       its family). Most name a type 10.9 does not declare, or declares as a plain typedef with no tag; each takes
+#       effect where the SDK view declares it, and clang applies none to a name the headers lack.
+#       Two of NSGraphics.swift's facts are the view's, not a patch's: NSCompositingOperation an NS_ENUM with the
+#       10.12 names (.sourceOver), and +[NSImage imageNamed:] returning an NSImage and taking an NSImageName.
 OVERLAY_PATCHES="0001 0002 0003 0004 0005 0006 0008 0009 0010 0011 0012 0013 0014 0015 0016 0017 0018 0019 0020 0021
   0022 0023 0024 0025 0026 0027 0028 0029 0030 0031 0032 0033 0034 0035 0036 0037 0038 0039 0040 0041 0043
-  0044 0045 0046 0047 0048"
+  0044 0045 0046 0047 0048 0049 0050 0051 0052 0053 0054 0055 0056 0057 0058 0059 0060 0061"
 PATCHES_DIR="$HERE/patches/overlays"
 UNLISTED="$(runtime_patches_unlisted "$PATCHES_DIR" $OVERLAY_PATCHES)" || {
   [ -z "$UNLISTED" ] || printf '%s\n' "$UNLISTED" >&2
@@ -198,7 +226,9 @@ cp "$DARWIN54/CoreFoundation/CoreFoundation.swift" "$PCF/"
 for f in $CGFILES; do cp "$DARWIN54/CoreGraphics/$f" "$PCG/"; done
 for f in $FFILES; do cp "$DARWIN54/Foundation/$f" "$PF/"; done
 for f in $CFSHIMS $FSHIMS; do cp "$SHIMS54/$f" "$PS/"; done
-cp "$T40/apinotes/Foundation.apinotes" "$T40/apinotes/CoreGraphics.apinotes" "$OUT/.patch/apinotes/"
+cp "$T40/apinotes/Foundation.apinotes" "$T40/apinotes/CoreGraphics.apinotes" "$T40/apinotes/AppKit.apinotes" "$OUT/.patch/apinotes/"
+PAK="$OUT/.patch/stdlib/public/Darwin/AppKit"
+mkdir -p "$PAK" && for f in $AKFILES; do cp "$AK525/$f" "$PAK/"; done
 for g in CoreGraphics/CGFloat Foundation/NSValue; do
   "${PYTHON:-python3}" "$GYB54" -D CMAKE_SDK=OSX -D CMAKE_SIZEOF_VOID_P=8 --line-directive '' \
     -o "$OUT/.patch/stdlib/public/Darwin/$g.swift" "$DARWIN54/$g.swift.gyb" \
@@ -265,6 +295,19 @@ fmark 0045 stdlib/public/Darwin/Foundation/URL.swift "Mavericks: no isApplicatio
 fmark 0046 stdlib/public/Darwin/Foundation/Calendar.swift "Mavericks: NSCalendarIdentifierIslamicTabular and" "foundation-calendar-names-the-10.10-islamic-calendars-by-value"
 fmark 0047 stdlib/public/Darwin/Foundation/NSDictionary.swift "Mavericks: an empty NSDictionary is an empty Dictionary: for no" "foundation-dictionary-bridges-an-empty-nsdictionary"
 fmark 0048 apinotes/CoreGraphics.apinotes "Mavericks: 10.9 names CGRectNull and CGRectInfinite with no Swift member name" "coregraphics-apinotes-rect-null-and-infinite"
+fmark 0049 stdlib/public/Darwin/AppKit/AppKit.swift "Mavericks: no playground quick looks of NSCursor and NSView" "appkit-no-playground-quick-looks"
+fmark 0050 stdlib/public/Darwin/AppKit/AppKit.swift "Mavericks: 10.9 declares NSApplicationMain's argv with no nullability" "appkit-application-main-takes-10.9s-argv"
+fmark 0051 stdlib/public/Darwin/AppKit/AppKit.swift "Mavericks: no type conforms, as 10.9 declares none of the seven" "appkit-no-numeric-raw-representable-conformances"
+fmark 0052 stdlib/public/Darwin/AppKit/AppKit_FoundationExtensions.swift "Mavericks: no thumbnail or thumbnailDictionary" "appkit-url-resource-values-no-thumbnails"
+fmark 0053 stdlib/public/Darwin/AppKit/NSGraphics.swift "Mavericks: the context's CGContext is its graphicsPort" "appkit-graphics-grays-fill-through-the-graphics-port"
+fmark 0054 stdlib/public/Darwin/AppKit/NSGraphics.swift "Mavericks: no NSWindow.Depth's bestDepth or availableDepths" "appkit-graphics-no-window-depths"
+fmark 0055 stdlib/public/Darwin/AppKit/NSGraphics.swift "Mavericks: no NSAnimationEffect's show(centeredAt:size:completionHandler:)" "appkit-graphics-no-animation-effect"
+fmark 0056 apinotes/AppKit.apinotes "Mavericks: the C functions the AppKit overlay wraps" "appkit-apinotes-the-functions-the-overlay-wraps-are-swift-private"
+fmark 0057 stdlib/public/Darwin/AppKit/NSGraphics.swift "Mavericks: 10.9 declares NSRectFillListWithColorsUsingOperation's colors" "appkit-graphics-colors-fill-takes-10.9s-color-list"
+fmark 0058 apinotes/AppKit.apinotes "Mavericks: makeViewWithIdentifier:owner: is makeView(withIdentifier:owner:)" "appkit-apinotes-make-view-with-identifier"
+fmark 0059 apinotes/AppKit.apinotes "Mavericks: the view frame and font set notifications are NSView's and NSFont's" "appkit-apinotes-view-frame-and-font-set-notifications"
+fmark 0060 apinotes/AppKit.apinotes "Mavericks: AppKit's option sets and enums are nested" "appkit-apinotes-nested-option-sets-and-enums"
+fmark 0061 apinotes/AppKit.apinotes "Mavericks: AppKit's string types are nested" "appkit-apinotes-nested-string-types"
 cp "$P/ObjectiveC.swift" "$OUT/ObjectiveC/"
 for f in $DFILES; do cp "$PD/$f" "$OUT/Dispatch/"; done
 cp "$PS/DispatchOverlayShims.h" "$OUT/Dispatch/shims/"
@@ -277,7 +320,8 @@ for f in $CFSHIMS; do cp "$PS/$f" "$OUT/CoreFoundation/shims/"; done
 for f in $FSHIMS; do cp "$PS/$f" "$OUT/Foundation/shims/"; done
 printf 'module _SwiftCoreFoundationOverlayShims [system] {\n  header "CoreFoundationOverlayShims.h"\n}\n' > "$OUT/CoreFoundation/shims/module.modulemap"
 printf 'module _SwiftFoundationOverlayShims [system] {\n  header "FoundationOverlayShims.h"\n}\n' > "$OUT/Foundation/shims/module.modulemap"
-cp "$OUT/.patch/apinotes/Foundation.apinotes" "$OUT/.patch/apinotes/CoreGraphics.apinotes" "$OUT/apinotes/"
+cp "$OUT/.patch/apinotes/Foundation.apinotes" "$OUT/.patch/apinotes/CoreGraphics.apinotes" "$OUT/.patch/apinotes/AppKit.apinotes" "$OUT/apinotes/"
+for f in $AKFILES; do cp "$PAK/$f" "$OUT/AppKit/"; done
 rm -rf "$OUT/.patch"
 cp "$SHIM" "$OUT/ObjectiveC/shims/"
 printf 'module _SwiftObjectiveCOverlayShims {\n  header "ObjectiveCOverlayShims.h"\n}\n' > "$OUT/ObjectiveC/shims/module.modulemap"

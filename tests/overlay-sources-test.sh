@@ -7,13 +7,14 @@
 #   QoS-to-priority mapping under an #available(macOS 10.10, *) else-branch, what Recaulk declares and defines
 #   (autorelease frequency, initiallyInactive, the target at creation, block wait/notify, dispatchPrecondition,
 #   activate()) at macOS 10.9, and neither DATA_REPLACE, declared nowhere, nor DispatchQueue.qos, which Recaulk
-#   cannot read back, left in a source -- and its shims, DispatchOverlayShims.h under its own module map. Skips,
-#   saying so, when the trees are absent.
+#   cannot read back, left in a source -- and its shims, DispatchOverlayShims.h under its own module map; and
+#   swift-5.2.5's Darwin/AppKit with swift-4.0's AppKit.apinotes, patched for 10.9 by 0049 onward. Skips, saying
+#   so, when the trees are absent.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 WORK="${SWIFT_WORK:-${MAVERICKS_BUILD_ROOT:-${TMPDIR:-/tmp}/mm-build}/swift/work}"
-for d in swift-6.2 swift-5.4 swift-4.0 swift; do
+for d in swift-6.2 swift-5.4 swift-5.2.5 swift-4.0 swift; do
   [ -d "$WORK/$d" ] || { echo "no $WORK/$d -- skipping (build.sh fetches the pinned trees)"; exit 77; }
 done
 [ -f "$WORK/swift-5.4/stdlib/public/Darwin/Dispatch/Queue.swift" ] || { echo "no 5.4 Dispatch overlay under $WORK/swift-5.4 -- skipping"; exit 77; }
@@ -21,7 +22,7 @@ T="$(mktemp -d "${TMPDIR:-/tmp}/overlay-sources.XXXXXX")"
 trap 'rm -rf "$T"' EXIT
 
 echo "-- lays out the sources"
-sh "$REPO/scripts/overlay-sources.sh" "$WORK/swift-6.2" "$WORK/swift-5.4" "$WORK/swift-4.0" "$WORK/swift" "$WORK/swift/utils/gyb" "$T/out" > "$T/log" 2>&1 \
+sh "$REPO/scripts/overlay-sources.sh" "$WORK/swift-6.2" "$WORK/swift-5.4" "$WORK/swift-5.2.5" "$WORK/swift-4.0" "$WORK/swift" "$WORK/swift/utils/gyb" "$T/out" > "$T/log" 2>&1 \
   || { cat "$T/log" >&2; fail "overlay-sources.sh failed"; }
 D="$T/out/Dispatch"
 for f in Block.swift Data.swift Dispatch.swift IO.swift Private.swift Queue.swift Source.swift Time.swift Dispatch.mm; do
@@ -259,5 +260,76 @@ for f in "$O"/Foundation/*.swift "$O"/Foundation/shims/*.h "$O"/CoreFoundation/s
   bad="$(sed -e 's|^[[:space:]]*//.*||' -e 's|[[:space:]]//.*||' "$f" | grep -nE "$gone" || true)"
   [ -z "$bad" ] || fail "${f##*/} still calls or names what its patch removes: $bad"
 done
+
+echo "-- AppKit: swift-5.2.5's six sources, patched, and swift-4.0's API notes; no shims (it imports none)"
+AK="$O/AppKit"; S525="$WORK/swift-5.2.5/stdlib/public/Darwin/AppKit"
+for f in AppKit.swift AppKit_FoundationExtensions.swift NSError.swift NSEvent.swift NSGraphics.swift NSOpenGL.swift; do
+  [ -s "$AK/$f" ] || fail "no $AK/$f"
+done
+[ "$(ls "$AK" | grep -c .)" = 6 ] || fail "$AK holds $(ls "$AK" | tr '\n' ' '), not the six sources"
+[ -s "$O/apinotes/AppKit.apinotes" ] || fail "no $O/apinotes/AppKit.apinotes"
+for f in NSError.swift NSEvent.swift NSOpenGL.swift; do
+  cmp -s "$AK/$f" "$S525/$f" || fail "$f differs from the pinned 5.2.5 tree's"
+done
+grep -q '^  public func fill(using operation: NSCompositingOperation =$' "$AK/NSGraphics.swift" \
+  && grep -q '^  public func frame(withWidth width: CGFloat = 1.0,$' "$AK/NSGraphics.swift" \
+  || fail "NSGraphics.swift no longer defines NSRect's fill(using:) and frame(withWidth:using:)"
+[ "$(grep -c '^  public func fill(using operation: NSCompositingOperation =$' "$AK/NSGraphics.swift")" = 4 ] \
+  && [ "$(grep -c '^  public func clip() {$' "$AK/NSGraphics.swift")" = 2 ] \
+  || fail "NSGraphics.swift lacks one of the four fills (a rect, rects, rects and colors, rects and grays) or two clips"
+
+echo "-- each AppKit patch's marker"
+omark 0049 AppKit/AppKit.swift "Mavericks: no playground quick looks of NSCursor and NSView"
+omark 0050 AppKit/AppKit.swift "Mavericks: 10.9 declares NSApplicationMain's argv with no nullability"
+omark 0051 AppKit/AppKit.swift "Mavericks: no type conforms, as 10.9 declares none of the seven a Swift wrapper type"
+omark 0052 AppKit/AppKit_FoundationExtensions.swift "Mavericks: no thumbnail or thumbnailDictionary"
+omark 0053 AppKit/NSGraphics.swift "Mavericks: the context's CGContext is its graphicsPort on every macOS"
+omark 0054 AppKit/NSGraphics.swift "Mavericks: no NSWindow.Depth's bestDepth or availableDepths"
+omark 0055 AppKit/NSGraphics.swift "Mavericks: no NSAnimationEffect's show(centeredAt:size:completionHandler:)"
+omark 0056 apinotes/AppKit.apinotes "Mavericks: the C functions the AppKit overlay wraps, which 10.9 declares, are private"
+omark 0057 AppKit/NSGraphics.swift "Mavericks: 10.9 declares NSRectFillListWithColorsUsingOperation's colors with no"
+omark 0058 apinotes/AppKit.apinotes "Mavericks: makeViewWithIdentifier:owner: is makeView(withIdentifier:owner:)"
+omark 0059 apinotes/AppKit.apinotes "Mavericks: the view frame and font set notifications are NSView's and NSFont's"
+omark 0060 apinotes/AppKit.apinotes "Mavericks: AppKit's option sets and enums are nested in the classes they belong to"
+omark 0061 apinotes/AppKit.apinotes "Mavericks: AppKit's string types are nested in the classes they belong to"
+omark 0061 apinotes/AppKit.apinotes "Mavericks: the font family attribute is NSFontDescriptor.AttributeName's family"
+
+echo "-- no laid-out AppKit source names what 10.9 lacks, outside a comment"
+gone='PlaygroundQuickLook|NSTouchBarItem|NSAppKitVersion|NSFont\.Weight|NSWindow\.(Level|Depth)|NSLayoutConstraint\.Priority'
+gone="$gone"'|VisibilityPriority|\.cgContext|URLThumbnailDictionaryItem|thumbnail(Dictionary)?Key|NSAnimationEffect'
+gone="$gone"'|__NSShowAnimationEffect|__NSBestDepth|__NSAvailableWindowDepths'
+for f in "$AK"/*.swift; do
+  bad="$(sed -e 's|^[[:space:]]*//.*||' -e 's|[[:space:]]//.*||' "$f" | grep -nE "$gone" || true)"
+  [ -z "$bad" ] || fail "${f##*/} still names what its patch removes: $bad"
+done
+
+echo "-- AppKit.apinotes: what the overlay calls is private to Swift, and what later SDKs nest is nested"
+AN="$O/apinotes/AppKit.apinotes"
+for n in $(sed -e 's|//.*||' "$AK"/*.swift | grep -oE '__NS[A-Za-z]+\(' | sed -e 's|^__||' -e 's|($||' | LC_ALL=C sort -u); do
+  grep -A1 "^- Name: $n\$" "$AN" | grep -q '^  SwiftPrivate: true$' || fail "the overlay calls __$n, but AppKit.apinotes does not make $n SwiftPrivate"
+done
+an_names() {  # an_names <section> -- each "Name SwiftName" pair of a top-level section of AppKit.apinotes
+  awk -v sec="$1:" '/^[A-Za-z]+:/{on=($0==sec); next} on&&/^- Name: /{n=$3} on&&/^  SwiftName: /{print n, $2}' "$AN"
+}
+for pair in 'NSEventModifierFlags NSEvent.ModifierFlags' 'NSWindowStyleMask NSWindow.StyleMask' \
+            'NSBackingStoreType NSWindow.BackingStoreType' 'NSWindowOrderingMode NSWindow.OrderingMode' \
+            'NSTrackingAreaOptions NSTrackingArea.Options' 'NSAutoresizingMaskOptions NSView.AutoresizingMask' \
+            'NSFontDescriptorSymbolicTraits NSFontDescriptor.SymbolicTraits'; do
+  an_names Tags | grep -qx "$pair" || fail "AppKit.apinotes' Tags do not name ${pair% *} ${pair#* }"
+done
+for pair in 'NSFontDescriptorAttributeName NSFontDescriptor.AttributeName' 'NSImageName NSImage.Name' 'NSNibName NSNib.Name'; do
+  an_names Typedefs | grep -qx "$pair" || fail "AppKit.apinotes' Typedefs do not name ${pair% *} ${pair#* }"
+done
+for pair in 'NSViewFrameDidChangeNotification NSView.frameDidChangeNotification' \
+            'NSFontSetChangedNotification NSFont.fontSetChangedNotification' \
+            'NSFontFamilyAttribute NSFontDescriptor.AttributeName.family'; do
+  an_names Globals | grep -qx "$pair" || fail "AppKit.apinotes' Globals do not name ${pair% *} ${pair#* }"
+done
+awk '/^- Name: NSTableView$/{on=1;next} on&&/^- Name: /{exit} on&&/^  - Selector: .makeViewWithIdentifier:owner:.$/{s=1}
+     on&&s&&/^    SwiftName: makeView\(withIdentifier:owner:\)$/{ok=1} END{exit !ok}' "$AN" \
+  || fail "AppKit.apinotes does not name NSTableView's makeViewWithIdentifier:owner: makeView(withIdentifier:owner:)"
+# The importer reads one of each top-level section; a second would be a YAML error that drops the whole file.
+dup="$(grep -E '^[A-Za-z]+:' "$AN" | LC_ALL=C sort | uniq -d)"
+[ -z "$dup" ] || fail "AppKit.apinotes repeats a top-level section: $dup"
 
 echo "PASS"

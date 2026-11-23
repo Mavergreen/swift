@@ -1,0 +1,26 @@
+--- apinotes/AppKit.apinotes
++++ apinotes/AppKit.apinotes
+@@ -1355,6 +1355,10 @@
+   SwiftName: NSView.frameDidChangeNotification
+ - Name: NSFontSetChangedNotification
+   SwiftName: NSFont.fontSetChangedNotification
++# Mavericks: the font family attribute is NSFontDescriptor.AttributeName's family, as later SDKs' API notes name it;
++# 10.9 types it NSString, so until an SDK view types it NSFontDescriptorAttributeName (below) it has no Swift name
++- Name: NSFontFamilyAttribute
++  SwiftName: NSFontDescriptor.AttributeName.family
+ Enumerators:
+ - Name: NSFPPreviewButton
+   Availability: nonswift
+@@ -1429,3 +1433,12 @@
+   SwiftName: NSView.AutoresizingMask
+ - Name: NSFontDescriptorSymbolicTraits
+   SwiftName: NSFontDescriptor.SymbolicTraits
++# Mavericks: AppKit's string types are nested in the classes they belong to, as later SDKs' API notes nest them;
++# 10.9 declares none of them, and each is nested where an SDK view declares it
++Typedefs:
++- Name: NSFontDescriptorAttributeName
++  SwiftName: NSFontDescriptor.AttributeName
++- Name: NSImageName
++  SwiftName: NSImage.Name
++- Name: NSNibName
++  SwiftName: NSNib.Name

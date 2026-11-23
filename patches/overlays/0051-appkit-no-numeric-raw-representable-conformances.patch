@@ -1,0 +1,33 @@
+--- stdlib/public/Darwin/AppKit/AppKit.swift
++++ stdlib/public/Darwin/AppKit/AppKit.swift
+@@ -107,24 +107,9 @@
+   }
+ }
+ 
+-@available(swift 4)
+-extension NSAppKitVersion : _AppKitKitNumericRawRepresentable { }
+-
+-@available(swift 4)
+-extension NSLayoutConstraint.Priority : _AppKitKitNumericRawRepresentable { }
+-
+-@available(swift 4)
+-extension NSStackView.VisibilityPriority : _AppKitKitNumericRawRepresentable { }
+-
+-@available(swift 4)
+-extension NSToolbarItem.VisibilityPriority : _AppKitKitNumericRawRepresentable { }
+-
+-@available(macOS 10.12.2, *)
+-@available(swift 4)
+-extension NSTouchBarItem.Priority : _AppKitKitNumericRawRepresentable { }
+-
+-@available(swift 4)
+-extension NSWindow.Level : _AppKitKitNumericRawRepresentable { }
+-
+-@available(swift 4)
+-extension NSFont.Weight : _AppKitKitNumericRawRepresentable { }
++// Mavericks: no type conforms, as 10.9 declares none of the seven a Swift wrapper type: NSAppKitVersion (10.13),
++// NSFont.Weight (NSFontWeight, 10.11) and NSTouchBarItem.Priority (10.12.2) are later; 10.9 has no NSWindowLevel or
++// NSToolbarItemVisibilityPriority typedef (NSWindow's level and NSToolbarItem's visibilityPriority are NSInteger); and
++// it declares NSLayoutPriority and NSStackViewVisibilityPriority plain float typedefs. An SDK view that declares one
++// a typedef with swift_wrapper(struct), and API notes that nest it as later SDKs do (NSLayoutConstraint.Priority,
++// NSStackView.VisibilityPriority, NSToolbarItem.VisibilityPriority, NSWindow.Level), would restore its conformance

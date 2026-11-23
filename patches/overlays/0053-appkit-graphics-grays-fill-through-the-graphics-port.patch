@@ -1,0 +1,30 @@
+--- stdlib/public/Darwin/AppKit/NSGraphics.swift
++++ stdlib/public/Darwin/AppKit/NSGraphics.swift
+@@ -134,19 +134,18 @@
+     guard let graphicsContext = NSGraphicsContext.current else {
+       fatalError("There must be a set current NSGraphicsContext")
+     }
+-    let cgContext: CGContext
+-    if #available(macOS 10.10, *) {
+-      cgContext = graphicsContext.cgContext
+-    } else {
+-      cgContext = Unmanaged<CGContext>.fromOpaque(
+-        graphicsContext.graphicsPort).takeUnretainedValue()
+-    }
+-    cgContext.saveGState()
++    // Mavericks: the context's CGContext is its graphicsPort on every macOS, as upstream's below-10.10 branch has it:
++    // 10.9 declares no cgContext (10.10), so no branch may name it. And 10.9's CGContext.h gives
++    // CGContextSaveGState and CGContextRestoreGState no Swift member names, as later SDKs' CF_SWIFT_NAME does, so
++    // they are called by their C names
++    let cgContext = Unmanaged<CGContext>.fromOpaque(
++      graphicsContext.graphicsPort).takeUnretainedValue()
++    CGContextSaveGState(cgContext)
+     forEach {
+       cgContext.setFillColor(gray: $0.gray, alpha: 1.0)
+       __NSRectFillUsingOperation($0.0, operation)
+     }
+-    cgContext.restoreGState()
++    CGContextRestoreGState(cgContext)
+   }
+ }
+ 

@@ -1,0 +1,16 @@
+--- apinotes/AppKit.apinotes
++++ apinotes/AppKit.apinotes
+@@ -299,6 +299,13 @@
+   - Selector: 'initWithIdentifier:'
+     MethodKind: Instance
+     DesignatedInit: true
++# Mavericks: makeViewWithIdentifier:owner: is makeView(withIdentifier:owner:), as later SDKs' API notes name it,
++# where the importer's own rules would drop its "View"
++- Name: NSTableView
++  Methods:
++  - Selector: 'makeViewWithIdentifier:owner:'
++    SwiftName: makeView(withIdentifier:owner:)
++    MethodKind: Instance
+ - Name: NSTextBlock
+   Methods:
+   - Selector: init

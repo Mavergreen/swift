@@ -1,0 +1,32 @@
+--- apinotes/AppKit.apinotes
++++ apinotes/AppKit.apinotes
+@@ -1371,4 +1371,29 @@
+   SwiftName: borderless
+ Functions:
+ - Name: NSApplicationMain
++  SwiftPrivate: true
++# Mavericks: the C functions the AppKit overlay wraps, which 10.9 declares, are private to Swift, as later SDKs'
++# API notes make them: NSRect's fill(using:), frame(withWidth:using:) and clip(), a sequence of rects' fill and
++# clip, NSApplication.loadApplication(), NSSound.beep(), and the OpenGL option and version accessors
++- Name: NSApplicationLoad
++  SwiftPrivate: true
++- Name: NSRectFillUsingOperation
+   SwiftPrivate: true
++- Name: NSRectFillListUsingOperation
++  SwiftPrivate: true
++- Name: NSRectFillListWithColorsUsingOperation
++  SwiftPrivate: true
++- Name: NSFrameRectWithWidthUsingOperation
++  SwiftPrivate: true
++- Name: NSRectClip
++  SwiftPrivate: true
++- Name: NSRectClipList
++  SwiftPrivate: true
++- Name: NSBeep
++  SwiftPrivate: true
++- Name: NSOpenGLGetOption
++  SwiftPrivate: true
++- Name: NSOpenGLSetOption
++  SwiftPrivate: true
++- Name: NSOpenGLGetVersion
++  SwiftPrivate: true

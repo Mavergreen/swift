@@ -1,0 +1,15 @@
+--- apinotes/AppKit.apinotes
++++ apinotes/AppKit.apinotes
+@@ -1349,6 +1349,12 @@
+   SwiftName: NSAccessibilitySelectedChildrenMovedNotification
+ - Name: NSAccessibilityAnnouncementRequestedNotification
+   SwiftName: NSAccessibilityAnnouncementRequestedNotification
++# Mavericks: the view frame and font set notifications are NSView's and NSFont's, as later SDKs' API notes nest
++# them; 10.9 types them NSString, so they are NSNotification.Name only where an SDK view types them NSNotificationName
++- Name: NSViewFrameDidChangeNotification
++  SwiftName: NSView.frameDidChangeNotification
++- Name: NSFontSetChangedNotification
++  SwiftName: NSFont.fontSetChangedNotification
+ Enumerators:
+ - Name: NSFPPreviewButton
+   Availability: nonswift

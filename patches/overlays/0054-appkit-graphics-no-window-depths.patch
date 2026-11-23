@@ -1,0 +1,42 @@
+--- stdlib/public/Darwin/AppKit/NSGraphics.swift
++++ stdlib/public/Darwin/AppKit/NSGraphics.swift
+@@ -149,35 +149,10 @@
+   }
+ }
+ 
+-extension NSWindow.Depth {
+-  @available(swift 4)
+-  public static func bestDepth(
+-    colorSpaceName: NSColorSpaceName,
+-    bitsPerSample: Int,
+-    bitsPerPixel: Int,
+-    isPlanar: Bool
+-    ) -> (NSWindow.Depth, isExactMatch: Bool) {
+-    var isExactMatch: ObjCBool = false
+-    let depth = __NSBestDepth(
+-        colorSpaceName,
+-        bitsPerSample, bitsPerPixel, isPlanar, &isExactMatch)
+-    return (depth, isExactMatch: isExactMatch.boolValue)
+-  }
+-  @available(swift 4)
+-  public static var availableDepths: [NSWindow.Depth] {
+-    // __NSAvailableWindowDepths is NULL terminated, the length is not known up front
+-    let depthsCArray = __NSAvailableWindowDepths()
+-    var depths: [NSWindow.Depth] = []
+-    var length = 0
+-    var depth = depthsCArray[length]
+-    while depth.rawValue != 0 {
+-      depths.append(depth)
+-      length += 1
+-      depth = depthsCArray[length]
+-    }
+-    return depths
+-  }
+-}
++// Mavericks: no NSWindow.Depth's bestDepth or availableDepths: 10.9 declares NSWindowDepth a plain int typedef and
++// NSBestDepth's color space an NSString, not a later SDK's NSColorSpaceName; an SDK view that declares NSWindowDepth
++// with swift_wrapper(struct) and NSColorSpaceName, with API notes that nest the depth as NSWindow.Depth, would
++// restore them
+ 
+ extension NSAnimationEffect {
+   // NOTE: older overlays called this class _CompletionHandlerDelegate.

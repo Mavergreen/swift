@@ -1,0 +1,29 @@
+--- stdlib/public/Darwin/AppKit/AppKit_FoundationExtensions.swift
++++ stdlib/public/Darwin/AppKit/AppKit_FoundationExtensions.swift
+@@ -52,11 +52,9 @@
+ }
+ 
+ extension URLResourceValues {
+-    /// Returns all thumbnails as a single NSImage.
+-    @available(macOS 10.10, *)
+-    public var thumbnail : NSImage? {
+-        return allValues[URLResourceKey.thumbnailKey] as? NSImage
+-    }
++    // Mavericks: no thumbnail or thumbnailDictionary: NSURLThumbnailKey, NSURLThumbnailDictionaryKey and
++    // NSURLThumbnailDictionaryItem are 10.10, which neither the 10.9 SDK nor Recaulk declares; a Recaulk
++    // declaration of the three would restore them
+     
+     /// The color of the assigned label.
+     public var labelColor: NSColor? {
+@@ -72,11 +70,5 @@
+     public var customIcon: NSImage? {
+         return allValues[URLResourceKey.customIconKey] as? NSImage
+     }
+-    
+-    /// Returns a dictionary of NSImage objects keyed by size.
+-    @available(macOS 10.10, *)
+-    public var thumbnailDictionary : [URLThumbnailDictionaryItem : NSImage]? {
+-        return allValues[URLResourceKey.thumbnailDictionaryKey] as? [URLThumbnailDictionaryItem : NSImage]
+-    }
+ 
+ }

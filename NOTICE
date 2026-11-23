@@ -99,6 +99,18 @@ SWIFT40_SHA), under the same license (Apache License v2.0 with Runtime Library E
         closed enum, as later SDKs' CF_CLOSED_ENUM has it.
   0048  CoreGraphics.apinotes: CGRectNull and CGRectInfinite are named CGRect.null and
         CGRect.infinite, as later SDKs' API notes name them.
+  0056  AppKit.apinotes: the C functions the AppKit overlay wraps are private to Swift,
+        as later SDKs' API notes make them.
+  0058  AppKit.apinotes: -[NSTableView makeViewWithIdentifier:owner:] is named
+        makeView(withIdentifier:owner:), as later SDKs' API notes name it.
+  0059  AppKit.apinotes: NSViewFrameDidChangeNotification and NSFontSetChangedNotification
+        are NSView's and NSFont's, as later SDKs' API notes nest them.
+  0060  AppKit.apinotes: AppKit's option sets and enums are nested in their classes
+        (NSEvent.ModifierFlags, NSWindow.StyleMask, ...), as later SDKs' API notes
+        nest them.
+  0061  AppKit.apinotes: AppKit's string types are nested in their classes
+        (NSImage.Name, NSNib.Name, NSFontDescriptor.AttributeName), as later SDKs'
+        API notes nest them.
 
 The CoreFoundation, CoreGraphics and Foundation overlays' sources (their Swift files,
 BundleLookup.mm, DataThunks.m) and shims headers are from swift-5.4-RELEASE's
@@ -131,6 +143,22 @@ declares, or removing what neither the 10.9 SDK nor Recaulk declares:
   0045  No URL resource values whose keys are 10.10 to 10.13.
   0046  The two Islamic calendars of 10.10 are named by their identifiers' values.
   0047  An empty NSDictionary bridges to an empty Dictionary.
+
+The AppKit overlay's sources (its Swift files) are from swift-5.2.5-RELEASE's
+stdlib/public/Darwin/AppKit (pins.env's SWIFT525_SHA), the last release that has them,
+under the same license (Apache License v2.0 with Runtime Library Exception; Copyright
+(c) 2014 - present Apple Inc. and the Swift project authors), with the local patches in
+./patches/overlays, each keeping what 10.9 declares or removing what it does not:
+  0049  No playground quick looks of NSCursor and NSView (deprecated since Swift 4.2).
+  0050  NSApplicationMain passes on argv as 10.9 declares it, with no nullability.
+  0051  No numeric RawRepresentable conformances: 10.9 declares none of the seven
+        types a Swift wrapper type.
+  0052  No URL resource thumbnails (10.10).
+  0053  The grays fill draws through the graphics context's graphicsPort, and saves and
+        restores the CGContext by its C functions, as 10.9 declares them.
+  0054  No NSWindow.Depth best or available depths (10.9's NSWindowDepth is a plain int).
+  0055  No NSAnimationEffect.show (10.9's NSAnimationEffect is a plain integer).
+  0057  The colors fill passes 10.9's list of optional NSColors.
 
 Both toolchain packages also contain Dispatch.apinotes (lib/swift/apinotes), from
 the Swift open source project at pins.env's SWIFT_SHA (apinotes/Dispatch.apinotes),

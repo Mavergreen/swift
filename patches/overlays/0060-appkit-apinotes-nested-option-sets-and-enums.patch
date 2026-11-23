@@ -1,0 +1,25 @@
+--- apinotes/AppKit.apinotes
++++ apinotes/AppKit.apinotes
+@@ -1410,3 +1410,22 @@
+   SwiftPrivate: true
+ - Name: NSOpenGLGetVersion
+   SwiftPrivate: true
++# Mavericks: AppKit's option sets and enums are nested in the classes they belong to, as later SDKs' API notes nest
++# them. 10.9 declares them plain integer typedefs over anonymous enums (or not at all: NSEventModifierFlags,
++# NSWindowStyleMask, NSFontDescriptorSymbolicTraits, NSAutoresizingMaskOptions), which have no tag for these to
++# name; each is nested where an SDK view declares it NS_OPTIONS or NS_ENUM
++Tags:
++- Name: NSEventModifierFlags
++  SwiftName: NSEvent.ModifierFlags
++- Name: NSWindowStyleMask
++  SwiftName: NSWindow.StyleMask
++- Name: NSBackingStoreType
++  SwiftName: NSWindow.BackingStoreType
++- Name: NSWindowOrderingMode
++  SwiftName: NSWindow.OrderingMode
++- Name: NSTrackingAreaOptions
++  SwiftName: NSTrackingArea.Options
++- Name: NSAutoresizingMaskOptions
++  SwiftName: NSView.AutoresizingMask
++- Name: NSFontDescriptorSymbolicTraits
++  SwiftName: NSFontDescriptor.SymbolicTraits
