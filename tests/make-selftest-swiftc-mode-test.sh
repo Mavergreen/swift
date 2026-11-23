@@ -26,7 +26,8 @@
 #   mode, whose swift.org compiler refuses its 10.9 async code. Each objc/<dir>/ beside the tests is built by
 #   lib.sh's objc_caller_build, six ways, with CLANG22_PREFIX's clang: its library's swiftc call takes the header
 #   and install-name flags (and, with SWIFT_RUNTIME_PREFIX, the padding and rpath replacement), each variant's
-#   compile its -fobjc-arc, -fmodules, -x objective-c++ and -fno-cxx-modules as named, each link Cocoa and the
+#   compile its -fobjc-arc, -fmodules, -x objective-c++ and -fno-cxx-modules (with the OBJC_CALLER_NOTE the
+#   caller prints, saying so) as named, each link Cocoa and the
 #   rpaths @loader_path/. and the runtime's, an ObjC++ one as C++; SDK_VIEW reaches those compiles alone (clang's with
 #   SDKROOT as its SDK); a missing clang22, or a caller that does not build, fails the bundle, naming it. A fake
 #   compiler, a fake clang and fake install_name_tools record their calls.
@@ -257,6 +258,8 @@ objc_checks() {
     [ "$(printf '%s\n' "$c" | grep -c -- '-fmodules -fmodules-cache-path=')" = "$want" ] || fail "$v: -fmodules is wrong: $c"
     case "$v" in objcxx-modules) want=1 ;; *) want=0 ;; esac
     [ "$(printf '%s\n' "$c" | grep -c -- '-fno-cxx-modules')" = "$want" ] || fail "$v: -fno-cxx-modules is wrong: $c"
+    [ "$(printf '%s\n' "$c" | grep -c -- '-DOBJC_CALLER_NOTE="objcxx-modules: built without C++ modules until clang22.s Darwin module cycle is fixed"')" = "$want" ] \
+      || fail "$v: the note that it is built without C++ modules is wrong: $c"
     case "$v" in
       objcxx*) printf '%s\n' "$c" | grep -q -- "-x objective-c++ .*-c [^ ]*/main\.mm " || fail "$v is not ObjC++ from a main.mm: $c" ;;
       *) printf '%s\n' "$c" | grep -q -- "-c $T/osrc/objc/hb/main\.m " || fail "$v does not compile main.m as it is: $c"

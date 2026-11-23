@@ -742,11 +742,14 @@ selftest_corpus_without_view() {
 #   mrc, arc                    Objective-C, without and with -fobjc-arc
 #   mrc-modules, arc-modules    the same with -fmodules (its cache in <out-dir>)
 #   objcxx, objcxx-modules      Objective-C++ (MRC), main.m copied to <out-dir>/main.mm, and linked as C++
-#                               (--driver-mode=g++); the second with -fmodules -fno-cxx-modules
-# platform: clang22's libc++ module map and the 10.9 SDK's single Darwin module form a cycle (Darwin ->
-#           std_string_h -> Darwin) in any C++ or Objective-C++ unit built with modules, with or without the
-#           generated header, so an Objective-C++ unit takes -fmodules with -fno-cxx-modules: its imports stay
-#           textual, and the header's `@import`s (under __has_feature(objc_modules)) are skipped.
+#                               (--driver-mode=g++); the second is given -fmodules, but for now builds WITHOUT
+#                               modules, as objcxx does (below), and defines OBJC_CALLER_NOTE, which the caller
+#                               prints after its OK line, saying so
+# platform: clang22 with the 10.9 SDK has a module cycle, Darwin -> std_string_h -> Darwin (libc++'s module map
+#           over the SDK's single Darwin module), in any C++ or Objective-C++ unit built with modules, with or
+#           without the generated header. So objcxx-modules adds -fno-cxx-modules, with which the driver drops
+#           -fmodules: Objective-C++ is built without modules until clang22 fixes the cycle, and then
+#           -fno-cxx-modules and the note are removed.
 # platform: 10.9's dyld expands @loader_path in an LC_RPATH only as a prefix, "@loader_path/": a bare @loader_path
 #           rpath stays literal, and the library beside the program was "image not found".
 objc_caller_build() {
@@ -769,7 +772,12 @@ objc_caller_build() {
   case "$_oc_v" in
     objcxx*) cp "$_oc_d/main.m" "$_oc_o/main.mm" || return 1; _oc_src="$_oc_o/main.mm"; set -- "$@" -x objective-c++ ;;
   esac
-  case "$_oc_v" in objcxx-modules) set -- "$@" -fno-cxx-modules ;; esac
+  # platform: Objective-C++ is built without modules for now (clang22's Darwin -> std_string_h -> Darwin cycle with
+  #           the 10.9 SDK, above); -fno-cxx-modules and the note go once clang22 fixes it.
+  case "$_oc_v" in
+    objcxx-modules) set -- "$@" -fno-cxx-modules \
+      '-DOBJC_CALLER_NOTE="objcxx-modules: built without C++ modules until clang22'"'"'s Darwin module cycle is fixed"' ;;
+  esac
   # platform: an Objective-C++ object needs the C++ runtime (__gxx_personality_v0), which clang links only as clang++.
   _oc_l=""; case "$_oc_v" in objcxx*) _oc_l=--driver-mode=g++ ;; esac
   "$_oc_cc" "$@" -I "$_oc_o/include" -c "$_oc_src" -o "$_oc_o/main-$_oc_v.o" &&

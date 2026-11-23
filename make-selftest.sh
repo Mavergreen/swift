@@ -59,7 +59,10 @@
 #          Each tests/objc/<dir>/ (under SELFTEST_SRC's dir) is an Objective-C program, main.m, and the Swift library
 #          it calls through the header swiftc generates, its *.swift: lib.sh's objc_caller_build builds both with the
 #          mode's swiftc and mavericks-clang-22's clang, main.m six ways (mrc, arc, mrc-modules, arc-modules, objcxx,
-#          objcxx-modules), into bin/objc_<dir>-<variant>, beside bin/lib<dir>.dylib, which they find by @loader_path/.
+#          objcxx-modules; platform: the last is built WITHOUT modules for now, as objcxx is, and says so when it
+#          runs, as clang22 with the 10.9 SDK has a module cycle, Darwin -> std_string_h -> Darwin, and its
+#          -fno-cxx-modules is removed once clang22 fixes it), into bin/objc_<dir>-<variant>, beside
+#          bin/lib<dir>.dylib, which they find by @loader_path/.
 #          (run-selftest.sh runs no bin/*.dylib). The clang is CLANG22_PREFIX's bin/clang; unset, SWIFTC= mode's is
 #          /usr/local/mavergreen/clang22's, the default mode's fetch-clang22.sh's. The default mode's clang reads its
 #          SDK (-isysroot) through SDK_VIEW, as its swiftc does. SWIFTC= mode gives these compiles, and only these,
