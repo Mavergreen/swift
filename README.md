@@ -89,7 +89,7 @@ scp hello your-mavericks-system:
 ### With CMake
 
 Either toolchain package carries a CMake package, `MavergreenSwift`, which builds Swift frameworks and
-programs for 10.9 with that toolchain's `swiftc`, with the Ninja generator:
+programs for 10.9 with that toolchain's `swiftc`, with the Ninja generator (not Ninja Multi-Config):
 
 ```cmake
 project(MyApp LANGUAGES C OBJC)
@@ -102,15 +102,18 @@ mavergreen_swift_link(myapp Engine)   # main.m: #import "Engine-Swift.h"
 ```
 
 ```sh
-cmake -G Ninja -DCMAKE_PREFIX_PATH=/usr/local/mavergreen/swift-toolchain-cross \
+T=/usr/local/mavergreen/swift-toolchain-cross
+cmake -G Ninja -DCMAKE_PREFIX_PATH=$T -DCMAKE_OSX_SYSROOT="$(sh $T/libexec/mavergreen-swift/fetch_sdk.sh)" \
     -DCMAKE_OSX_DEPLOYMENT_TARGET=10.9 -DCMAKE_OSX_ARCHITECTURES=x86_64 -S . -B build
 ```
 
-On Mavericks the prefix is `/usr/local/mavergreen/swift-toolchain`.
+On Mavericks the prefix is `/usr/local/mavergreen/swift-toolchain`. The sysroot must be the Mac OS X 10.9
+SDK, which shipyard's `MavericksToolchain.cmake` also gives; anything else is refused. Swift reads the same
+SDK whatever `SDKROOT` says when you build.
 
 - `mavergreen_swift_framework(<target> SOURCES <swift>... UMBRELLA_HEADER <h> [MODULE_NAME <M>] [BRIDGING_HEADER <h>] [LINK <target>...])`
-  builds `<M>.framework`. Its Swift sees its own umbrella header, and its generated Objective-C header is
-  `Headers/<M>-Swift.h`. Its install name is `@rpath/<M>.framework/Versions/A/<M>`, and its rpaths are the
+  builds `<M>.framework`. Its Swift sees its own umbrella header, which it ships under its own name, as its
+  module map's umbrella header, and its generated Objective-C header is `Headers/<M>-Swift.h`. Its install name is `@rpath/<M>.framework/Versions/A/<M>`, and its rpaths are the
   installed runtime's and `@loader_path/../Frameworks`. Copying it into an app bundle is up to you.
 - `mavergreen_swift_executable(<target> SOURCES <swift>... [PARSE_AS_LIBRARY] [LINK <target>...])` builds a
   Swift program. Give `PARSE_AS_LIBRARY` when its entry point is `@main` or `@NSApplicationMain` in a file

@@ -14,7 +14,10 @@
 #   one), CMAKE_PREFIX_PATH alone finds it there. The package's version is the Swift version in the
 #   manifest beside it (6.4.2 of 6.4.2-mavericks.3), and suits a request of that major version, no newer.
 #   Under shipyard's toolchain file (FAMILY_TOOLCHAIN), whose sysroot is the 10.9 SDK without
-#   SDKSettings.json, the framework still records SDK 10.9.
+#   SDKSettings.json, the framework still records SDK 10.9, and so it does when SDKROOT names another SDK at
+#   build time; a sysroot that is not the 10.9 SDK is refused. A second framework, whose module name is not its
+#   umbrella header's, imports as a module (@import). After a change to Greeter's Swift that changes only its
+#   generated header, one build recompiles the Objective-C that includes it.
 #   The toolchain: SWIFT_TOOLCHAIN_PREFIX, else the staged cross toolchain (STAGE_HOST=arm64
 #   scripts/stage-toolchain.sh), else the installed swift-toolchain (x86_64) or swift-toolchain-cross
 #   (arm64). The package: MavergreenSwift_DIR, else this checkout's toolchain/cmake, given the toolchain
@@ -148,6 +151,12 @@ cases() {
     || fail "Greeter's install name is $("$OTOOL" -D "$F" | tail -1), not @rpath/Greeter.framework/Versions/A/Greeter"
   [ -f "$B/Greeter.framework/Modules/module.modulemap" ] || fail "Greeter.framework has no Modules/module.modulemap"
 
+  echo "-- moduleNameDiffers: EngineKit.framework, whose umbrella header is Engine.h, imports as a module ($B)"
+  [ -x "$B/modapp" ] || fail "no modapp, which does @import EngineKit: $(cat "$B.build.log")"
+  m="$B/EngineKit.framework/Modules/module.modulemap"
+  grep -q 'umbrella header "Engine.h"' "$m" || fail "$m does not name Engine.h: $(cat "$m")"
+  [ -f "$B/EngineKit.framework/Headers/Engine.h" ] || fail "EngineKit.framework has no Headers/Engine.h"
+
   echo "-- objcCallerRuns ($B)"
   p="$(macho_version "$B/app")" || fail "could not read app's load commands"
   [ "${p%% *}" = 10.9 ] || fail "app's minOS is '${p%% *}', not 10.9"
@@ -161,10 +170,23 @@ cases() {
     out="$(DYLD_LIBRARY_PATH="$RUN_LIB" "$B/app")" || fail "app failed: $out"
     [ "$(printf '%s\n' "$out" | head -1)" = "Hello, 10.9" ] || fail "app printed '$out', not 'Hello, 10.9'"
     [ "$(printf '%s\n' "$out" | sed -n 2p)" = "HELLO, 10.9!!! 42" ] || fail "app's second line is not 'HELLO, 10.9!!! 42': $out"
+    [ "$(printf '%s\n' "$out" | sed -n 3p)" = "mood 1" ] || fail "app's third line is not 'mood 1': $out"
+    out="$("$B/modapp")" || fail "modapp failed: $out"
+    [ "$out" = 42 ] || fail "modapp printed '$out', not 42"
     out="$(DYLD_LIBRARY_PATH="$RUN_LIB" "$B/swiftapp")" || fail "swiftapp failed: $out"
     [ "$out" = "Hello from @main" ] || fail "swiftapp printed '$out'"
   else
-    echo "skipped: running app and swiftapp: this host does not run x86_64 code with a runtime at $RUN_LIB"
+    echo "skipped: running app, modapp and swiftapp: this host does not run x86_64 code with a runtime at $RUN_LIB"
+  fi
+
+  echo "-- incrementalHeader: one build after Greeter's generated header changes recompiles app against it ($B)"
+  sed 's/case calm = 1/case calm = 2/' "$S/Greeter/Greeter.swift" > "$T/Greeter.swift" && cp "$T/Greeter.swift" "$S/Greeter/Greeter.swift"
+  shipyard-cmake --build "$B" > "$B.incr.log" 2>&1 || fail "could not rebuild: $(cat "$B.incr.log")"
+  grep -q 'GRMoodCalm = 2' "$H" || fail "$H was not regenerated with GRMoodCalm = 2"
+  grep -q 'app/main.m.o' "$B.incr.log" || fail "the rebuild did not recompile app/main.m against the new header: $(cat "$B.incr.log")"
+  if [ "$(uname -m)" = x86_64 ] && [ -f "$RUN_LIB/libswiftCore.dylib" ]; then
+    out="$(DYLD_LIBRARY_PATH="$RUN_LIB" "$B/app")" || fail "app failed: $out"
+    [ "$(printf '%s\n' "$out" | sed -n 3p)" = "mood 2" ] || fail "after the rebuild, app's third line is not 'mood 2': $out"
   fi
 
   echo "-- parseAsLibrary: without PARSE_AS_LIBRARY, @main is refused ($B)"
@@ -179,6 +201,15 @@ cases "$T/plain/src" "$T/plain/build"
 echo "-- pathWithSpace"
 cases "$T/a b/src" "$T/a b/build"
 
+echo "-- nonMavericksSysrootRefused"
+SDK113="$(sh "$TC/libexec/mavergreen-swift/fetch_sdk.sh" --arch arm64)" || fail "could not obtain the macOS 11.3 SDK"
+if configure "$T/plain/src" "$T/sdk113" -G Ninja -DMavergreenSwift_DIR="$PKG" -DMavergreenSwift_PREFIX="$TC" \
+     -DCMAKE_OSX_SYSROOT="$SDK113"; then
+  fail "configured with CMAKE_OSX_SYSROOT=$SDK113: $(cat "$T/sdk113.log")"
+fi
+said "$T/sdk113.log" "MavergreenSwift: CMAKE_OSX_SYSROOT $SDK113 is not the Mac OS X 10.9 SDK" \
+  || fail "refused the 11.3 SDK without the package's message: $(cat "$T/sdk113.log")"
+
 echo "-- familyToolchainFile: under shipyard's toolchain file, whose SDK has no SDKSettings.json, Swift records SDK 10.9"
 if [ -f "$FAMILY_TOOLCHAIN" ]; then
   # Its sysroot is the bare SDK, which the view does not name, so neither compiler gets the view here.
@@ -190,6 +221,16 @@ if [ -f "$FAMILY_TOOLCHAIN" ]; then
     || fail "could not build Greeter with $FAMILY_TOOLCHAIN: $(cat "$T/family.build.log")"
   p="$(macho_version "$T/family/Greeter.framework/Versions/A/Greeter")" || fail "could not read Greeter's load commands"
   [ "$p" = "10.9 10.9" ] || fail "under $FAMILY_TOOLCHAIN, Greeter's minOS and SDK are '$p', not '10.9 10.9'"
+
+  echo "-- sdkrootIgnored: SDKROOT at build time, here the bare 10.9 SDK, does not change the SDK Swift records"
+  BARE="$(sh "$TC/libexec/mavergreen-swift/fetch_sdk.sh")" || fail "could not obtain the bare Mac OS X 10.9 SDK"
+  # A change to the code, so that Greeter is relinked: a touched file compiles to the same objects.
+  printf '%s\n' 'extension Greeter { @objc public func sdkCheck() -> Int { 109 } }' >> "$T/plain/src/Greeter/Shout.swift"
+  SDKROOT="$BARE" shipyard-cmake --build "$T/family" --target Greeter > "$T/sdkroot.log" 2>&1 \
+    || fail "could not rebuild with SDKROOT=$BARE: $(cat "$T/sdkroot.log")"
+  grep -q 'Linking Swift shared library' "$T/sdkroot.log" || fail "the rebuild did not relink Greeter: $(cat "$T/sdkroot.log")"
+  p="$(macho_version "$T/family/Greeter.framework/Versions/A/Greeter")" || fail "could not read Greeter's load commands"
+  [ "$p" = "10.9 10.9" ] || fail "with SDKROOT=$BARE at build time, Greeter's minOS and SDK are '$p', not '10.9 10.9'"
 else
   echo "skipped: familyToolchainFile: no $FAMILY_TOOLCHAIN"
 fi

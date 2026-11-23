@@ -7,6 +7,7 @@ int main(void) {
     GRGreeter *g = [[GRGreeter alloc] init];
     printf("%s\n", [[g greeting] UTF8String]);
     printf("%s %ld\n", [[g shout] UTF8String], (long)[g bridgeValue]);
+    printf("mood %ld\n", (long)GRMoodCalm);
     [g release];
   }
   return 0;

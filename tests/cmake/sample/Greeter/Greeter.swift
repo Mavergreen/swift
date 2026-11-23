@@ -5,3 +5,6 @@ import Foundation
   // BRIDGE_VALUE comes from the bridging header alone.
   @objc public var bridgeValue: Int { Int(BRIDGE_VALUE) }
 }
+
+// Its raw value reaches Objective-C only through the generated header.
+@objc(GRMood) public enum Mood: Int { case calm = 1 }
