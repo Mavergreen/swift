@@ -23,8 +23,13 @@
 #   upstream/check/<name>.swift, the source FileCheck reads (for a .gyb, the .gyb itself), one for both
 #   -O and -Onone, named as the binary less -Onone; two tests of one name, or a <dir> without lib/, are refused before anything
 #   is compiled. Upstream's concurrency layer is built in SWIFTC= mode and skipped, saying so, in the default
-#   mode, whose swift.org compiler refuses its 10.9 async code. A fake compiler and fake install_name_tools
-#   record their calls.
+#   mode, whose swift.org compiler refuses its 10.9 async code. Each objc/<dir>/ beside the tests is built by
+#   lib.sh's objc_caller_build, six ways, with CLANG22_PREFIX's clang: its library's swiftc call takes the header
+#   and install-name flags (and, with SWIFT_RUNTIME_PREFIX, the padding and rpath replacement), each variant's
+#   compile its -fobjc-arc, -fmodules, -x objective-c++ and -fno-cxx-modules as named, each link Cocoa and the
+#   rpaths @loader_path/. and the runtime's, an ObjC++ one as C++; SDK_VIEW reaches those compiles alone (clang's with
+#   SDKROOT as its SDK); a missing clang22, or a caller that does not build, fails the bundle, naming it. A fake
+#   compiler, a fake clang and fake install_name_tools record their calls.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -232,6 +237,75 @@ if ( unset SWIFT_RUNTIME_PREFIX; PATH="$T/bin:$PATH" SWIFTC="$T/fake-swiftc" SEL
      sh "$REPO/make-selftest.sh" > /dev/null 2> "$T/err" ); then fail "made a bundle with two darwin tests named Foo"; fi
 grep -q 'darwin-Foo' "$T/err" || fail "did not name the clash: $(cat "$T/err")"
 [ ! -f "$T/calls" ] || fail "compiled before refusing the clash: $(cat "$T/calls")"
+
+echo "-- tests/objc/<dir>/: its Swift a library with a generated header, its main.m an ObjC caller, six ways (lib.sh's objc_caller_build)"
+mkdir -p "$T/osrc/objc/hb"; printf '%s\n' 'import Foundation' > "$T/osrc/objc/hb/Lib.swift"; printf '%s\n' 'int main(void){return 0;}' > "$T/osrc/objc/hb/main.m"
+printf '%s\n' '// zz_test.swift' 'print(1)' > "$T/osrc/zz_test.swift"
+printf '#!/bin/sh\necho "$*" >> "%s/cc-calls"\nwhile [ $# -gt 0 ]; do case "$1" in -o) : > "$2"; chmod +x "$2"; shift 2;; *) shift;; esac; done\n' "$T" > "$T/c22/bin/clang"
+chmod +x "$T/c22/bin/clang"
+VARIANTS="mrc arc mrc-modules arc-modules objcxx objcxx-modules"
+# objc_checks <runtime lib dir> -- every variant's compile and link, as $T/cc-calls recorded them, and the bundle's files
+objc_checks() {
+  grep -Eq -- "-emit-library -emit-module -module-name hb -emit-objc-header-path ([^ ]*)/include/hb/hb-Swift\.h -emit-module-path [^ ]*/hb\.swiftmodule -Xlinker -install_name -Xlinker @rpath/libhb\.dylib $T/osrc/objc/hb/Lib\.swift -o [^ ]*/libhb\.dylib" "$T/calls" \
+    || fail "no library-and-header swiftc call for hb: $(cat "$T/calls")"
+  [ "$(grep -c -- '-module-name hb ' "$T/calls")" = 6 ] || fail "hb's library was not built once per variant: $(cat "$T/calls")"
+  for v in $VARIANTS; do
+    c="$(grep -- "-c [^ ]* -o [^ ]*/main-$v\.o\$" "$T/cc-calls")" || fail "no compile for $v: $(cat "$T/cc-calls")"
+    case "$v" in arc*) want=1 ;; *) want=0 ;; esac
+    [ "$(printf '%s\n' "$c" | grep -c -- '-fobjc-arc')" = "$want" ] || fail "$v: -fobjc-arc is wrong: $c"
+    case "$v" in *-modules) want=1 ;; *) want=0 ;; esac
+    [ "$(printf '%s\n' "$c" | grep -c -- '-fmodules -fmodules-cache-path=')" = "$want" ] || fail "$v: -fmodules is wrong: $c"
+    case "$v" in objcxx-modules) want=1 ;; *) want=0 ;; esac
+    [ "$(printf '%s\n' "$c" | grep -c -- '-fno-cxx-modules')" = "$want" ] || fail "$v: -fno-cxx-modules is wrong: $c"
+    case "$v" in
+      objcxx*) printf '%s\n' "$c" | grep -q -- "-x objective-c++ .*-c [^ ]*/main\.mm " || fail "$v is not ObjC++ from a main.mm: $c" ;;
+      *) printf '%s\n' "$c" | grep -q -- "-c $T/osrc/objc/hb/main\.m " || fail "$v does not compile main.m as it is: $c"
+         if printf '%s\n' "$c" | grep -q -- '-x objective-c++'; then fail "$v is ObjC++: $c"; fi ;;
+    esac
+    printf '%s\n' "$c" | grep -q -- "-I [^ ]*/include -c" || fail "$v: no -I for the generated header: $c"
+    case "$v" in objcxx*) l="--driver-mode=g++ " ;; *) l="" ;; esac
+    k="$(grep -- "/main-$v\.o -L" "$T/cc-calls")" || fail "no link for $v: $(cat "$T/cc-calls")"
+    [ "$(printf '%s\n' "$k" | grep -c -- '--driver-mode=g++')" = "$([ -n "$l" ] && echo 1 || echo 0)" ] || fail "$v: --driver-mode=g++ is wrong: $k"
+    printf ' %s\n' "$k" | grep -q -- " $l[^ ]*/main-$v\.o -L [^ ]* -lhb -framework Cocoa -Wl,-rpath,@loader_path/\. -Wl,-rpath,$1 -o [^ ]*/objc_hb-$v\$" \
+      || fail "no link for $v (${l:-as C}) with Cocoa, @loader_path/. and $1: $(cat "$T/cc-calls")"
+    tar -tzf "$tarball" | grep -q "bin/objc_hb-$v\$" || fail "bundle lacks objc_hb-$v"
+  done
+  tar -tzf "$tarball" | grep -q "bin/libhb\.dylib\$" || fail "bundle lacks libhb.dylib"
+}
+rm -f "$T/calls" "$T/cc-calls" "$T/int-calls"
+tarball="$(unset SWIFT_RUNTIME_PREFIX SDK_VIEW; PATH="$T/bin:$PATH" CLANG22_PREFIX="$T/c22" SWIFTC="$T/fake-swiftc" SELFTEST_SRC="$T/osrc" DIST="$T/dist" sh "$REPO/make-selftest.sh" | tail -1)"
+objc_checks /usr/local/mavergreen/swift-runtime/lib/swift
+if grep -q -- '-ivfsoverlay\|-isysroot' "$T/calls" "$T/cc-calls"; then fail "a view or SDK without SDK_VIEW: $(cat "$T/calls" "$T/cc-calls")"; fi
+[ ! -f "$T/int-calls" ] || fail "rewrote an rpath without SWIFT_RUNTIME_PREFIX: $(cat "$T/int-calls")"
+
+echo "-- tests/objc/: with SWIFT_RUNTIME_PREFIX, the library's rpath is the prefix's and the caller's second rpath too"
+rm -f "$T/calls" "$T/cc-calls" "$T/int-calls"
+tarball="$(unset SDK_VIEW; PATH="$T/bin:$PATH" CLANG22_PREFIX="$T/c22" SWIFTC="$T/fake-swiftc" SWIFT_RUNTIME_PREFIX="$P" SELFTEST_SRC="$T/osrc" DIST="$T/dist" sh "$REPO/make-selftest.sh" | tail -1)"
+objc_checks "$P/lib/swift"
+grep -q -- "^-Xlinker -headerpad_max_install_names -emit-library .* -o [^ ]*/libhb\.dylib\$" "$T/calls" || fail "the library was not padded: $(cat "$T/calls")"
+[ "$(grep -c -- "^llvm -rpath /usr/local/mavergreen/swift-runtime/lib/swift $P/lib/swift [^ ]*/libhb\.dylib\$" "$T/int-calls")" = 6 ] \
+  || fail "the library's rpath was not replaced after each build: $(cat "$T/int-calls")"
+
+echo "-- tests/objc/: SDK_VIEW (with SDKROOT) reaches both the library's swiftc and the caller's clang, which reads that SDK"
+rm -f "$T/calls" "$T/cc-calls"
+tarball="$(unset SWIFT_RUNTIME_PREFIX; PATH="$T/bin:$PATH" CLANG22_PREFIX="$T/c22" SWIFTC="$T/fake-swiftc" SDK_VIEW="$T/view.json" SDKROOT="$T/My.sdk" \
+  SELFTEST_SRC="$T/osrc" DIST="$T/dist" sh "$REPO/make-selftest.sh" | tail -1)"
+objc_checks /usr/local/mavergreen/swift-runtime/lib/swift
+[ "$(grep -c -- "^-Xcc -ivfsoverlay -Xcc $T/view.json -emit-library " "$T/calls")" = 6 ] || fail "the library's swiftc lacks the view: $(cat "$T/calls")"
+[ "$(grep -c -- "^-isysroot $T/My.sdk -ivfsoverlay $T/view.json .* -c " "$T/cc-calls")" = 6 ] || fail "the caller's compile lacks the SDK or view: $(cat "$T/cc-calls")"
+grep -q -- "-O $T/osrc/zz_test.swift -o $B/zz_test\$" "$T/calls" || fail "a tests/*.swift took the view in SWIFTC= mode: $(cat "$T/calls")"
+
+echo "-- tests/objc/: no clang22 fails the bundle, naming it"
+if ( unset SWIFT_RUNTIME_PREFIX SDK_VIEW; PATH="$T/bin:$PATH" CLANG22_PREFIX="$T/no-clang22" SWIFTC="$T/fake-swiftc" SELFTEST_SRC="$T/osrc" DIST="$T/dist" \
+     sh "$REPO/make-selftest.sh" > /dev/null 2> "$T/err" ); then fail "made a bundle with ObjC callers and no clang22"; fi
+grep -q "$T/no-clang22/bin/clang" "$T/err" || fail "did not name the missing clang: $(cat "$T/err")"
+
+echo "-- tests/objc/: a caller that does not build fails the bundle, naming it"
+printf '#!/bin/sh\nexit 1\n' > "$T/c22/bin/clang"
+if ( unset SWIFT_RUNTIME_PREFIX SDK_VIEW; PATH="$T/bin:$PATH" CLANG22_PREFIX="$T/c22" SWIFTC="$T/fake-swiftc" SELFTEST_SRC="$T/osrc" DIST="$T/dist" \
+     sh "$REPO/make-selftest.sh" > /dev/null 2> "$T/err" ); then fail "made a bundle although a caller did not build"; fi
+grep -q 'objc_hb-mrc' "$T/err" || fail "did not name the caller that failed: $(cat "$T/err")"
+rm -f "$T/c22/bin/clang"
 
 # lib.sh's selftest_corpus_without_view: what SWIFTC= mode builds while the toolchain's swiftc lacks the SDK view
 # (toolchain-smoke-test.sh): every test but those whose leading comment lines hold `// selftest: needs the SDK view`,

@@ -56,6 +56,15 @@
 #                             INSTALL_NAME_TOOL, else mavericks-clang-22's llvm-install-name-tool
 #                             (CLANG22_PREFIX, default /usr/local/mavergreen/clang22) where it is
 #                             installed, else install_name_tool from PATH.
+#          Each tests/objc/<dir>/ (under SELFTEST_SRC's dir) is an Objective-C program, main.m, and the Swift library
+#          it calls through the header swiftc generates, its *.swift: lib.sh's objc_caller_build builds both with the
+#          mode's swiftc and mavericks-clang-22's clang, main.m six ways (mrc, arc, mrc-modules, arc-modules, objcxx,
+#          objcxx-modules), into bin/objc_<dir>-<variant>, beside bin/lib<dir>.dylib, which they find by @loader_path/.
+#          (run-selftest.sh runs no bin/*.dylib). The clang is CLANG22_PREFIX's bin/clang; unset, SWIFTC= mode's is
+#          /usr/local/mavergreen/clang22's, the default mode's fetch-clang22.sh's. The default mode's clang reads its
+#          SDK (-isysroot) through SDK_VIEW, as its swiftc does. SWIFTC= mode gives these compiles, and only these,
+#          SDK_VIEW when it is set: the library's swiftc, and the clang, which then reads $SDKROOT, else the SDK
+#          fetch_sdk.sh gives with MAVERICKS_SDK_SETTINGS_JSON=1 (the toolchain's swiftc's), through it.
 #          SELFTEST_SUPPORT=<dir> (scripts/stage-selftest-support.sh's layout, which build.sh stages as
 #          $SWIFT_BUILD/payload/selftest-support) adds upstream's own tests (spec: "Upstream tests"): each
 #          <dir>/upstream/<layer>/<path>.args, compiled from <path> (for a .gyb, gyb's output beside it) at
@@ -70,8 +79,8 @@
 #          is copied to the bundle's lib/, which that rpath reaches from upstream/bin/. The support
 #          modules are binary .swiftmodule files: the compiler here must be the release that built them.
 #          Env: MAVERICKS_BUILD_ROOT, SWIFT_WORK, TC (toolchain usr/), DIST (output dir), RECAULK_IMPORTER, SDK_VIEW, APINOTES,
-#          SWIFT_RUNTIME_PREFIX, SWIFTC, INSTALL_NAME_TOOL, CLANG22_PREFIX, SELFTEST_SRC (the dir whose
-#          *.swift are the tests, default this repo's tests/), SELFTEST_SUPPORT.
+#          SWIFT_RUNTIME_PREFIX, SWIFTC, INSTALL_NAME_TOOL, CLANG22_PREFIX, SDKROOT, SELFTEST_SRC (the dir whose
+#          *.swift and objc/*/ are the tests, default this repo's tests/), SELFTEST_SUPPORT.
 set -eu
 REPO="$(cd "$(dirname "$0")" && pwd)"
 . "$REPO/lib.sh"    # -> $SWIFT_BUILD
@@ -102,6 +111,36 @@ if [ -n "${SWIFTC:-}" ]; then
   else
     compile() { _c_o="$1" _c_s="$2" _c_out="$3"; shift 3; "$SWIFTC" "-$_c_o" "$_c_s" -o "$_c_out" "$@" >&2; }
   fi
+  # The Objective-C callers' compilers (lib.sh's objc_caller_build): $SWIFTC, whose library's rpath is replaced as
+  # each test's is, and clang22's clang; each also takes SDK_VIEW, when it is set, and clang then reads the SDK
+  # that view was written for: $SDKROOT, or else the one the toolchain's swiftc fetches.
+  # platform: the generated header names Foundation's types as its swiftc's importer saw them, NSArray<NSString *>
+  #           through the view (which parameterizes NSArray) and a bare NSArray without it, and clang refuses type
+  #           arguments on the 10.9 SDK's own NSArray: the includer must read the SDK through the same view.
+  OBJC_CLANG="${CLANG22_PREFIX:-/usr/local/mavergreen/clang22}/bin/clang"
+  OBJC_SDK=""
+  objc_swiftc() {
+    if [ -n "${SDK_VIEW:-}" ]; then set -- -Xcc -ivfsoverlay -Xcc "$SDK_VIEW" "$@"; fi
+    if [ -z "${SWIFT_RUNTIME_PREFIX:-}" ]; then "$SWIFTC" "$@" >&2; return; fi
+    _os_out=""; _os_next=0
+    for _os_a in "$@"; do
+      [ "$_os_next" = 0 ] || { _os_out="$_os_a"; _os_next=0; }
+      [ "$_os_a" != -o ] || _os_next=1
+    done
+    "$SWIFTC" -Xlinker -headerpad_max_install_names "$@" >&2 &&
+      "$INT" -rpath /usr/local/mavergreen/swift-runtime/lib/swift "$SWIFT_RUNTIME_PREFIX/lib/swift" "$_os_out" >&2
+  }
+  objc_clang() {
+    if [ -z "${SDK_VIEW:-}" ]; then "$OBJC_CLANG" "$@" >&2; return; fi
+    if [ -z "$OBJC_SDK" ]; then
+      if [ -n "${SDKROOT:-}" ]; then OBJC_SDK="$SDKROOT"
+      else
+        . "$REPO/msc.sh"
+        OBJC_SDK="$(MAVERICKS_SDK_SETTINGS_JSON=1 sh "$SHIPYARD/fetch_sdk.sh")" || { echo "make-selftest: could not fetch the 10.9 SDK" >&2; return 1; }
+      fi
+    fi
+    "$OBJC_CLANG" -isysroot "$OBJC_SDK" -ivfsoverlay "$SDK_VIEW" "$@" >&2
+  }
 else
   TC="${TC:-${SWIFT_WORK:-$SWIFT_BUILD/work}/toolchain/usr}"
   [ -x "$TC/bin/swiftc" ] || { echo "make-selftest: no swiftc at $TC/bin/swiftc -- run build.sh first" >&2; exit 1; }
@@ -140,12 +179,19 @@ else
     [ -d "$APINOTES" ] || { echo "make-selftest: APINOTES=$APINOTES is no directory" >&2; exit 1; }
     IMPFLAGS="$IMPFLAGS -Xcc -iapinotes-modules -Xcc $APINOTES"
   fi
-  compile() {
-    _c_o="$1" _c_s="$2" _c_out="$3"; shift 3
+  # objc_swiftc: every compile here, a test's (compile) and an Objective-C caller's library (lib.sh's objc_caller_build).
+  objc_swiftc() {
     # shellcheck disable=SC2086  # IMPFLAGS' words are space-free (paths, as build-module.sh's)
     "$TC/bin/swiftc" -sdk "$SDK" -resource-dir "$RES" -L "$RES/macosx/x86_64" -runtime-compatibility-version none $IMPFLAGS \
-      -target x86_64-apple-macosx10.9 "-$_c_o" -no-stdlib-rpath \
-      -Xlinker -rpath -Xlinker "$RUNTIME_LIB" "$_c_s" -o "$_c_out" "$@" >&2
+      -target x86_64-apple-macosx10.9 -no-stdlib-rpath -Xlinker -rpath -Xlinker "$RUNTIME_LIB" "$@" >&2
+  }
+  compile() { _c_o="$1" _c_s="$2" _c_out="$3"; shift 3; objc_swiftc "-$_c_o" "$_c_s" -o "$_c_out" "$@"; }
+  # An Objective-C caller's clang: clang22's (CLANG22_PREFIX's, else fetch-clang22.sh's, fetched when a caller is
+  # built), reading the SDK its library's swiftc read, through the same SDK view (see SWIFTC= mode's).
+  OBJC_CLANG="${CLANG22_PREFIX:+$CLANG22_PREFIX/bin/clang}"
+  objc_clang() {
+    if [ -n "${SDK_VIEW:-}" ]; then set -- -ivfsoverlay "$SDK_VIEW" "$@"; fi
+    "$OBJC_CLANG" -isysroot "$SDK" "$@" >&2
   }
 fi
 
@@ -206,6 +252,24 @@ for src in "${SELFTEST_SRC:-$REPO/tests}"/*.swift; do
     compile O "$src" "$B/bin/$n-swift6" "$@" -swift-version 6; echo "built: $n-swift6" >&2
     compile Onone "$src" "$B/bin/$n-swift6-Onone" "$@" -swift-version 6; echo "built: $n-swift6-Onone" >&2
   fi
+done
+# Each tests/objc/<dir>/: an Objective-C program and the Swift library it calls, beside it in bin/ (lib.sh's
+# objc_caller_build), main.m compiled six ways.
+for d in "${SELFTEST_SRC:-$REPO/tests}"/objc/*/; do
+  [ -d "$d" ] || continue
+  if [ -z "$OBJC_CLANG" ]; then
+    OBJC_CLANG="$(sh "$REPO/fetch-clang22.sh")/bin/clang" || { echo "make-selftest: fetch-clang22.sh failed" >&2; exit 1; }
+  fi
+  [ -x "$OBJC_CLANG" ] || { echo "make-selftest: no clang22 at $OBJC_CLANG to build the Objective-C callers (CLANG22_PREFIX)" >&2; exit 1; }
+  if [ -z "${OBJD:-}" ]; then
+    OBJD="$(mktemp -d "${TMPDIR:-/tmp}/make-selftest-objc.XXXXXX")"; trap 'rm -rf "$OBJD" ${VFSD:+"$VFSD"}' EXIT
+  fi
+  n="$(basename "$d")"
+  for v in mrc arc mrc-modules arc-modules objcxx objcxx-modules; do
+    objc_caller_build objc_swiftc objc_clang "$d" "$OBJD/$n" "$v" || { echo "make-selftest: objc_$n-$v did not build" >&2; exit 1; }
+    cp "$OBJD/$n/objc_$n-$v" "$B/bin/"; echo "built: objc_$n-$v" >&2
+  done
+  cp "$OBJD/$n/lib$n.dylib" "$B/bin/"
 done
 [ -n "$(ls -A "$B/bin")" ] || { echo "make-selftest: nothing was built" >&2; exit 1; }
 if [ -n "${SELFTEST_SUPPORT:-}" ]; then

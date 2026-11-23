@@ -1,7 +1,8 @@
 #!/bin/sh
 # platform: macOS-only -- builds Mach-O fixtures with -dynamiclib and loads libgmalloc.dylib
 # usage: sh tests/selftest-gate-test.sh
-#   Exercises tests/run-selftest.sh against small C fixtures: a clean program, one that exits 1,
+#   Exercises tests/run-selftest.sh against small C fixtures: a clean program, one that exits 1 (and, named
+#   bin/*.dylib, is not run),
 #   one whose heap overrun only Guard Malloc catches, one that outlives SELFTEST_TIMEOUT, and
 #   (--loads) programs that load the runtime's libswift*.dylib from the prefix or from elsewhere, or none (most
 #   print the dyld lines they model, so the host's own Swift cannot leak in);
@@ -128,6 +129,11 @@ b="$(bundle ok)"; rc=0; out="$(SWIFT_RUNTIME_PREFIX="$T/nowhere" sh "$b/run-self
 echo "-- quick mode, all pass"
 run "$(bundle ok)"; [ "$rc" = 0 ] || fail "quick ok: rc=$rc: $out"
 case "$out" in *'ALL PASS'*) ;; *) fail "quick ok: no ALL PASS: $out" ;; esac
+
+echo "-- a library beside the tests in bin/ (an ObjC caller's Swift dylib, mode 755) is no test, and is not run"
+cp "$T/bad" "$T/libcaller.dylib"
+run "$(bundle ok libcaller.dylib)"; [ "$rc" = 0 ] || fail "bin/*.dylib was run: rc=$rc: $out"
+case "$out" in *libcaller*) fail "bin/*.dylib was named: $out" ;; *'passed=1  failed=0'*) ;; *) fail "bin/*.dylib: wrong count: $out" ;; esac
 
 echo "-- gate, all pass (and Guard Malloc confirmed)"
 run "$(bundle ok)" --gate; [ "$rc" = 0 ] || fail "gate ok: rc=$rc: $out"

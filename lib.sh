@@ -732,6 +732,52 @@ selftest_corpus_without_view() {
   printf '%s\n' "$_cv_left"
 }
 
+# objc_caller_build <swiftc> <clang> <dir> <out-dir> <variant> -- builds an Objective-C program that calls a Swift
+# library through the header swiftc generates for it: <dir>'s *.swift into <out-dir>/lib<Dir>.dylib (install name
+# @rpath/lib<Dir>.dylib) and <out-dir>/include/<Dir>/<Dir>-Swift.h, module <Dir> (<dir>'s name), with <swiftc>'s
+# own defaults; then <dir>/main.m, compiled by <clang> with -I <out-dir>/include, and linked with Cocoa against that
+# library, into <out-dir>/objc_<Dir>-<variant>, whose rpaths are @loader_path/. (the library beside it) and then
+# ${SWIFT_RUNTIME_PREFIX:-/usr/local/mavergreen/swift-runtime}/lib/swift. <swiftc> and <clang> are commands (a
+# shell function will do) that take a compiler's arguments. <variant> says how main.m is compiled:
+#   mrc, arc                    Objective-C, without and with -fobjc-arc
+#   mrc-modules, arc-modules    the same with -fmodules (its cache in <out-dir>)
+#   objcxx, objcxx-modules      Objective-C++ (MRC), main.m copied to <out-dir>/main.mm, and linked as C++
+#                               (--driver-mode=g++); the second with -fmodules -fno-cxx-modules
+# platform: clang22's libc++ module map and the 10.9 SDK's single Darwin module form a cycle (Darwin ->
+#           std_string_h -> Darwin) in any C++ or Objective-C++ unit built with modules, with or without the
+#           generated header, so an Objective-C++ unit takes -fmodules with -fno-cxx-modules: its imports stay
+#           textual, and the header's `@import`s (under __has_feature(objc_modules)) are skipped.
+# platform: 10.9's dyld expands @loader_path in an LC_RPATH only as a prefix, "@loader_path/": a bare @loader_path
+#           rpath stays literal, and the library beside the program was "image not found".
+objc_caller_build() {
+  _oc_sc="$1" _oc_cc="$2" _oc_d="${3%/}" _oc_o="$4" _oc_v="$5"
+  _oc_n="${_oc_d##*/}"
+  case "$_oc_v" in
+    mrc|arc|mrc-modules|arc-modules|objcxx|objcxx-modules) ;;
+    *) echo "objc_caller_build: the variant is mrc, arc, mrc-modules, arc-modules, objcxx or objcxx-modules, not '$_oc_v'" >&2; return 2 ;;
+  esac
+  [ -f "$_oc_d/main.m" ] || { echo "objc_caller_build: no $_oc_d/main.m" >&2; return 1; }
+  mkdir -p "$_oc_o/include/$_oc_n" || return 1
+  # platform: swiftc's install name is otherwise the -o path as given, which dyld would look up from the cwd.
+  "$_oc_sc" -emit-library -emit-module -module-name "$_oc_n" -emit-objc-header-path "$_oc_o/include/$_oc_n/$_oc_n-Swift.h" \
+    -emit-module-path "$_oc_o/$_oc_n.swiftmodule" -Xlinker -install_name -Xlinker "@rpath/lib$_oc_n.dylib" \
+    "$_oc_d"/*.swift -o "$_oc_o/lib$_oc_n.dylib" || { echo "objc_caller_build: lib$_oc_n.dylib did not build" >&2; return 1; }
+  _oc_src="$_oc_d/main.m"
+  set --
+  case "$_oc_v" in arc*) set -- "$@" -fobjc-arc ;; esac
+  case "$_oc_v" in *-modules) set -- "$@" -fmodules "-fmodules-cache-path=$_oc_o/module-cache" ;; esac
+  case "$_oc_v" in
+    objcxx*) cp "$_oc_d/main.m" "$_oc_o/main.mm" || return 1; _oc_src="$_oc_o/main.mm"; set -- "$@" -x objective-c++ ;;
+  esac
+  case "$_oc_v" in objcxx-modules) set -- "$@" -fno-cxx-modules ;; esac
+  # platform: an Objective-C++ object needs the C++ runtime (__gxx_personality_v0), which clang links only as clang++.
+  _oc_l=""; case "$_oc_v" in objcxx*) _oc_l=--driver-mode=g++ ;; esac
+  "$_oc_cc" "$@" -I "$_oc_o/include" -c "$_oc_src" -o "$_oc_o/main-$_oc_v.o" &&
+    "$_oc_cc" ${_oc_l:+"$_oc_l"} "$_oc_o/main-$_oc_v.o" -L "$_oc_o" -l"$_oc_n" -framework Cocoa -Wl,-rpath,@loader_path/. \
+      "-Wl,-rpath,${SWIFT_RUNTIME_PREFIX:-/usr/local/mavergreen/swift-runtime}/lib/swift" -o "$_oc_o/objc_$_oc_n-$_oc_v" \
+    || { echo "objc_caller_build: objc_$_oc_n-$_oc_v did not build" >&2; return 1; }
+}
+
 # toolchain_digest <toolchain-prefix> -- one line of `<path>=<sha256>` entries, one space apart, sorted by
 # <path> (relative to the prefix), for every file under toolchain_stdlib_trees with lib/clang/<v>/lib: the
 # stdlib's dylibs, the swiftmodules whose inlinable code lands in every program a toolchain builds, the shims,

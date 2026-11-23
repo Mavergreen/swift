@@ -2,7 +2,8 @@
 # platform: macOS-only -- runs the installed runtime's Mach-O tests, and Guard Malloc is libgmalloc.dylib
 #   usage: run-selftest.sh [--gate|--loads]
 #          Validates the Swift runtime INSTALLED on this Mac (OS X 10.9) by running every bin/* test,
-#          which were built with an rpath of $SWIFT_RUNTIME_PREFIX/lib/swift (make-selftest.sh).
+#          which were built with an rpath of $SWIFT_RUNTIME_PREFIX/lib/swift (make-selftest.sh); a
+#          bin/*.dylib is the library a test beside it loads, never run.
 #            (default)  each test once
 #            --gate     the acceptance bar: SELFTEST_RUNS consecutive clean exits (default 500),
 #                       then 10 runs under Guard Malloc + MallocScribble + MallocGuardEdges; then
@@ -199,6 +200,7 @@ run_one() {
 }
 for t in bin/*; do
   [ -f "$t" ] && [ -x "$t" ] || continue
+  case "$t" in *.dylib) continue ;; esac
   name="$(basename "$t")"
   run_one "$t" "$RUNS" "$GMALLOC_RUNS"
 done

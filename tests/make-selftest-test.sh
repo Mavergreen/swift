@@ -7,7 +7,9 @@
 #   must compile there, the overlays' tests included, but those whose first line says they need this
 #   repo's compiler (compiler patch 0003), or that skip themselves (`// selftest: skip: <reason>`), which must
 #   be skipped; a test with a leading `// selftest: also -swift-version 6` line must have its -swift6 and
-#   -swift6-Onone builds checked the same. SKIP when build.sh has not run.
+#   -swift6-Onone builds checked the same. Each tests/objc/<dir>/ must give bin/lib<dir>.dylib (minOS and SDK
+#   10.9, libswiftCore by @rpath, the prefix its one rpath) and bin/objc_<dir>-<variant> for the six variants
+#   (minOS and SDK 10.9, the library by @rpath, rpaths @loader_path/. then the prefix). SKIP when build.sh has not run.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 : "${MAVERICKS_BUILD_ROOT:=${TMPDIR:-/tmp}/mm-build}"
@@ -63,6 +65,30 @@ for src in "$REPO"/tests/*.swift; do
     if printf '%s\n' "$libs" | grep 'libswift' | grep -v '^@rpath/'; then fail "$bin links a libswift* not by @rpath (listed above)"; fi
     rpaths="$("$DI" -rpaths "$bin" | tail -n +3 | sed 's/^ *//')" || fail "dyld_info -rpaths $bin"
     [ "$rpaths" = "$PREFIX/lib/swift" ] || fail "$bin rpaths are '$rpaths', wanted only $PREFIX/lib/swift"
+  done
+done
+
+# Each tests/objc/<dir>/: lib<dir>.dylib, from its Swift, and objc_<dir>-<variant>, its main.m built six ways,
+# which links that dylib by @rpath and finds it beside itself (@loader_path/.), and the runtime at the prefix.
+[ -n "$(ls "$REPO/tests/objc")" ] || fail "no tests/objc/<dir>/"
+for d in "$REPO"/tests/objc/*/; do
+  n="$(basename "$d")"; lib="$B/bin/lib$n.dylib"
+  [ -f "$lib" ] || fail "missing $lib"
+  for bin in "$lib" "$B/bin/objc_$n-mrc" "$B/bin/objc_$n-arc" "$B/bin/objc_$n-mrc-modules" "$B/bin/objc_$n-arc-modules" \
+             "$B/bin/objc_$n-objcxx" "$B/bin/objc_$n-objcxx-modules"; do
+    [ "$bin" = "$lib" ] || [ -x "$bin" ] || fail "missing $bin"
+    plat="$("$DI" -platform "$bin")" || fail "dyld_info -platform $bin"
+    printf '%s\n' "$plat" | awk 'NR==4{ if ($2 != "10.9" || $3 != "10.9") exit 1 }' || fail "$bin is not minOS 10.9 and SDK 10.9: $plat"
+    libs="$("$DI" -linked_dylibs "$bin" | tail -n +3 | awk '{ print $NF }')" || fail "dyld_info -linked_dylibs $bin"
+    rpaths="$("$DI" -rpaths "$bin" | tail -n +3 | sed 's/^ *//' | tr '\n' ' ')" || fail "dyld_info -rpaths $bin"
+    if [ "$bin" = "$lib" ]; then
+      printf '%s\n' "$libs" | grep -qx '@rpath/libswiftCore.dylib' || fail "$bin does not link @rpath/libswiftCore.dylib: $libs"
+      [ "$rpaths" = "$PREFIX/lib/swift " ] || fail "$bin rpaths are '$rpaths', wanted only $PREFIX/lib/swift"
+    else
+      printf '%s\n' "$libs" | grep -qx "@rpath/lib$n.dylib" || fail "$bin does not link @rpath/lib$n.dylib: $libs"
+      [ "$rpaths" = "@loader_path/. $PREFIX/lib/swift " ] || fail "$bin rpaths are '$rpaths', wanted @loader_path/., then $PREFIX/lib/swift"
+    fi
+    if printf '%s\n' "$libs" | grep 'libswift' | grep -v '^@rpath/'; then fail "$bin links a libswift* not by @rpath (listed above)"; fi
   done
 done
 echo "PASS"
