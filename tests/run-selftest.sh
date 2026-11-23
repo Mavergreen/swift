@@ -131,9 +131,9 @@ if [ "$MODE" = "--loads" ]; then
 fi
 # run_one <test> <runs> <Guard Malloc runs> : runs one test as MODE says; counts and names it
 run_one() {
-  t="$1"; runs="$2"; gmruns="$3"; ok=1; why=""; diag=""; chk=""; sink=/dev/null
+  t="$1"; runs="$2"; gmruns="$3"; ok=1; why=""; diag=""; chk=""; sink="$OUT"; : > "$OUT"
   case "$t" in
-    upstream/bin/*) chk="upstream/check/${t##*/}"; chk="${chk%-Onone}"; [ -f "$chk.args" ] && sink="$OUT" || chk="" ;;
+    upstream/bin/*) chk="upstream/check/${t##*/}"; chk="${chk%-Onone}"; [ -f "$chk.args" ] || chk="" ;;
   esac
   if [ -n "$chk" ] && [ ! -x "$FC" ]; then
     ok=0; why="no FileCheck at $FC to check this test's output"; label=""
@@ -191,8 +191,11 @@ run_one() {
     label="run"
   fi
   [ -z "$chk" ] || label="$label, output checked"
+  # A test says what it did not check with a stdout line `skipped: <check>: <why>` (it still exits 0); the PASS
+  # line carries each, so a log never reads a skipped check as a run one. The exit code alone decides pass or fail.
+  skips="$(sed -n 's/^skipped: /; skipped: /p' "$OUT" | tr -d '\n')"
   if [ "$ok" = 1 ]; then
-    printf '  PASS (%s): %s\n' "$label" "$name"; pass=$((pass + 1))
+    printf '  PASS (%s%s): %s\n' "$label" "$skips" "$name"; pass=$((pass + 1))
   else
     printf '  FAIL: %s -- %s\n' "$name" "$why"; fail=$((fail + 1)); failed="$failed $name"
     [ -z "$diag" ] || printf '%s\n' "$diag" | sed -n '1,20s/^/    /p'

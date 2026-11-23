@@ -4,6 +4,7 @@
 #   Exercises tests/run-selftest.sh against small C fixtures: a clean program, one that exits 1 (and, named
 #   bin/*.dylib, is not run),
 #   one whose heap overrun only Guard Malloc catches, one that outlives SELFTEST_TIMEOUT, and
+#   a program that prints `skipped: <check>: <why>` lines and exits 0 passes, and its PASS line carries them;
 #   (--loads) programs that load the runtime's libswift*.dylib from the prefix or from elsewhere, or none (most
 #   print the dyld lines they model, so the host's own Swift cannot leak in);
 #   and a bundle's upstream/bin/, which runs after bin/, SELFTEST_UPSTREAM_RUNS times plus one Guard Malloc run,
@@ -22,6 +23,8 @@ printf 'int main(void){return 0;}\n' > "$T/ok.c"
 printf 'int main(void){return 1;}\n' > "$T/bad.c"
 printf '#include <stdlib.h>\nint main(void){char *p=malloc(16); volatile char c=p[16]; (void)c; free(p); return 0;}\n' > "$T/overrun.c"
 printf 'int f(void){return 0;}\n' > "$T/notgm.c"
+printf '#include <stdio.h>\nint main(void){puts("window server session: no");puts("skipped: window: no window server session");puts("skipped: second: why");return 0;}\n' > "$T/skips.c"
+cc -o "$T/skips" "$T/skips.c"
 cc -o "$T/ok" "$T/ok.c"; cc -o "$T/bad" "$T/bad.c"; cc -O0 -o "$T/overrun" "$T/overrun.c"
 cc -dynamiclib -o "$T/notgmalloc.dylib" "$T/notgm.c"
 # A fake runtime prefix holding real dylibs (--loads reads what dyld loads), and strays of the same names.
@@ -134,6 +137,15 @@ echo "-- a library beside the tests in bin/ (an ObjC caller's Swift dylib, mode 
 cp "$T/bad" "$T/libcaller.dylib"
 run "$(bundle ok libcaller.dylib)"; [ "$rc" = 0 ] || fail "bin/*.dylib was run: rc=$rc: $out"
 case "$out" in *libcaller*) fail "bin/*.dylib was named: $out" ;; *'passed=1  failed=0'*) ;; *) fail "bin/*.dylib: wrong count: $out" ;; esac
+
+echo "-- a test that prints skipped: lines and exits 0 passes, and says what it skipped in its PASS line, in quick and gate mode"
+for m in --quick --gate; do
+  case "$m" in --quick) run "$(bundle skips ok)" ;; *) run "$(bundle skips ok)" "$m" ;; esac
+  [ "$rc" = 0 ] || fail "skips $m: rc=$rc: $out"
+  case "$out" in *'PASS ('*'; skipped: window: no window server session; skipped: second: why): skips'*) ;; *) fail "skips $m: the PASS line lacks the skips: $out" ;; esac
+  case "$out" in *'skipped'*'): ok'*) fail "skips $m: a test that skipped nothing carries a skip: $out" ;; esac
+  case "$out" in *'window server session: no'*) fail "skips $m: a non-skip line leaked: $out" ;; esac
+done
 
 echo "-- gate, all pass (and Guard Malloc confirmed)"
 run "$(bundle ok)" --gate; [ "$rc" = 0 ] || fail "gate ok: rc=$rc: $out"
