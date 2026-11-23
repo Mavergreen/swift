@@ -198,6 +198,8 @@ func localizedCase() {
     check("ÉCOLE".localizedLowercase == "école", "localizedCase: ÉCOLE.localizedLowercase is \("ÉCOLE".localizedLowercase)")
     check("straße".localizedUppercase == "STRASSE", "localizedCase: straße.localizedUppercase is \("straße".localizedUppercase)")
     check("hello wORLD".localizedCapitalized == "Hello World", "localizedCase: hello wORLD.localizedCapitalized is \("hello wORLD".localizedCapitalized)")
+  } else {
+    print("skipped: localizedCase literals (locale \(lang))")
   }
   // This loop checks parity only: each property against the method it is defined by, in the same locale. It
   // cannot show the mapping is right (the literals above do), only that the property asks for the current locale.
