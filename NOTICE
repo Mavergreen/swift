@@ -72,9 +72,7 @@ authors):
   * libswiftDarwin from swift-6.2-RELEASE's stdlib/public/Platform (pins.env's
     SWIFT62_SHA), unmodified;
   * libswiftObjectiveC from swift-5.4-RELEASE's stdlib/public/Darwin/ObjectiveC
-    (pins.env's SWIFT54_SHA), with the local patch in ./patches/overlays:
-  0001  -hash is a method in the 10.9 SDK — call NSObject's hash() where the
-        overlay, written for a later SDK, reads a hash property.
+    (pins.env's SWIFT54_SHA), unmodified;
   * libswiftDispatch from swift-5.4-RELEASE's stdlib/public/Darwin/Dispatch
     (pins.env's SWIFT54_SHA), with the local patches to the Dispatch overlay's
     sources listed below.
@@ -374,6 +372,12 @@ and libswift_Concurrency and libswiftDispatch the APIs named above, under this l
   ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
   OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
+Both toolchain packages also contain Recaulk's recaulk-materialize program and its data,
+unmodified: lib/swift/sdk-view/bin/recaulk-materialize and
+lib/swift/sdk-view/share/sdk-metadata/recipes.json and profiles.json (the release pinned
+in pins.env, under Recaulk's license above). Their swiftc runs it to make, in the user's
+cache, a view of the user's own Mac OS X 10.9 SDK; neither package contains SDK files.
+
 Both toolchain packages also contain Recaulk's static library itself, unmodified:
 lib/recaulk/librecaulk.a (the release pinned in pins.env, under Recaulk's license
 above), with Recaulk's list of the notices its members need, lib/recaulk/notices.tsv.
@@ -567,6 +571,11 @@ swift-frontend is modified: it is built with the patches in ./patches/compiler
         to #isolation is evaluated at each call, in the caller's isolation, as
         upstream's #isolation macro is; the toolchains' compiler, built without
         swift-syntax, had evaluated it in the callee, where it is nil.
+  0006  an imported property's Objective-C type is its header's — where its
+        Swift type cannot be turned back into an Objective-C one (a String
+        with no Foundation loaded), the compiler takes the type its header
+        declares, as it already did for an imported method, instead of
+        crashing while it writes that protocol's Objective-C description.
 
 The cross toolchain package (swift-toolchain-cross-*.pkg) contains the same
 components under the same licenses, built from the same sources and patches

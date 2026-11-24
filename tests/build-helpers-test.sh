@@ -7,9 +7,7 @@
 #   what it cannot use before it removes anything. apple_probe_answers must answer CMake's and LLVM's Apple
 #   probes (tapi, strip, ld64) without xcrun or a Command Line Tools name, and HOST_LINK_VERSION be 10.9's ld64.
 #   source_stamp must name each source tree's commit, so a build dir stamped with it starts afresh when
-#   another commit's tarball is extracted, and is kept when the same one is. recaulk_sdk_view_stamp must name a
-#   profile, the Recaulk release and the sha256 of its sorted ids, the same for the same ids in another order,
-#   and fail closed, printing nothing, as recaulk_sdk_metadata_profile does (that part needs shipyard's cmake).
+#   another commit's tarball is extracted, and is kept when the same one is.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -272,31 +270,4 @@ if ( SWIFT_HOST_TOOLCHAIN_VERSION=6.3.3-mavericks.6; release ); then fail "accep
 receipt dev.mavergreen.swift-toolchain 6.4.0-mavericks.7
 if ( SWIFT_HOST_TOOLCHAIN_VERSION=6.4.0-mavericks.8; release ); then fail "accepted a declaration the receipt contradicts"; fi
 ( SWIFT_HOST_TOOLCHAIN_VERSION=6.4.0-mavericks.7; release ) || fail "refused a declaration the receipt agrees with"
-echo "-- recaulk_sdk_view_stamp: name, release and the sha256 of the sorted ids; the ids' order changes nothing"
-if command -v "${CMAKE:-shipyard-cmake}" >/dev/null 2>&1; then
-  printf '%s\n' '{"schema":1,"profiles":{"p":{"recipes":["b-v2","a-v1","c-v1"]},"q":{"recipes":["c-v1","a-v1","b-v2"]},' \
-    '"r":{"recipes":["a-v1","b-v2"]}}}' > "$T/profiles.json"
-  want="$(printf 'a-v1\nb-v2\nc-v1\n' | shasum -a 256 | awk '{ print $1 }')"
-  got="$(recaulk_sdk_view_stamp "$T/profiles.json" p 20261124.2)" || fail "recaulk_sdk_view_stamp failed on profile p"
-  [ "$got" = "p 20261124.2 $want" ] || fail "stamp of p: '$got', not 'p 20261124.2 $want'"
-  got="$(recaulk_sdk_view_stamp "$T/profiles.json" q 20261124.2)" || fail "recaulk_sdk_view_stamp failed on profile q"
-  [ "$got" = "q 20261124.2 $want" ] || fail "the same ids in another order gave '$got'"
-  got="$(recaulk_sdk_view_stamp "$T/profiles.json" r 20261124.2)" || fail "recaulk_sdk_view_stamp failed on profile r"
-  case "$got" in *" $want") fail "another set of ids gave the same digest: $got" ;; esac
-  # refused <what> <arg>...: recaulk_sdk_view_stamp of $T/profiles.json and <arg>... fails and prints nothing.
-  refused() {
-    _what="$1"; shift
-    rc=0; out="$(recaulk_sdk_view_stamp "$T/profiles.json" "$@" 2>/dev/null)" || rc=$?
-    [ "$rc" -ne 0 ] && [ -z "$out" ] || fail "accepted $_what: rc $rc, printed '$out'"
-  }
-  refused "a missing profile" nope 20261124.2
-  refused "an empty version" p ""
-  refused "a version of two words" p "2026 1124"
-  refused "a version with a bar" p "a|b"
-  refused "no version" p
-  rc=0; out="$(recaulk_sdk_view_stamp "$T/none.json" p 20261124.2 2>/dev/null)" || rc=$?
-  [ "$rc" -ne 0 ] && [ -z "$out" ] || fail "accepted a missing profiles.json"
-else
-  echo "   skipped: no ${CMAKE:-shipyard-cmake}, which recaulk_sdk_metadata_profile reads the JSON with"
-fi
 echo "PASS"

@@ -4,15 +4,16 @@
 #   make-selftest.sh's default mode (the swift.org compiler, whose swiftc is not this repo's wrapper) must hand
 #   the compiler `-Xcc -ivfsoverlay -Xcc <yaml>` when RECAULK_IMPORTER names a toolchain's
 #   lib/swift/recaulk-importer, the YAML lib.sh's recaulk_vfs_yaml writes for the 10.9 SDK and that directory,
-#   then `-Xcc -ivfsoverlay -Xcc <json>` when SDK_VIEW names the SDK view the overlays were built with (unset, the
-#   build root's overlays/sdk-metadata/appkit/overlay.json, the AppKit view, when there;
-#   when not, a one-line warning naming it, even with the Foundation view there), and
+#   then `-Xcc -ivfsoverlay -Xcc <json>` when SDK_VIEW names the SDK view the overlays were built with (a directory
+#   recaulk-materialize made: -sdk its sdk/MacOSX10.9.sdk, which the YAML is then written for, and its overlay.json;
+#   unset, the build root's overlays/sdk-view-appkit, the AppKit view, when there; when not, a one-line warning
+#   naming it, even with the swift-foundation view, overlays/sdk-view, there), and
 #   `-Xcc -iapinotes-modules -Xcc <dir>` when APINOTES does, on every compile; none, when none is set and the build root has no overlays/ (else that root's importer directory, SDK view and apinotes); every compile has its own private -module-cache-path, which is removed;
-#   a name that is no directory (no file, for SDK_VIEW and OBJCXX_SDK_VIEW) is refused before anything is compiled; and no temporary YAML is left behind.
+#   a name that is no directory (no SDK view, for SDK_VIEW and OBJCXX_SDK_VIEW) is refused before anything is compiled; and no temporary YAML is left behind.
 #   An objc/<dir>/ caller's library, every build of it, and its mrc, arc, mrc-modules and arc-modules compiles read
 #   SDK_VIEW's view; its objcxx and objcxx-modules compiles (clang's) read OBJCXX_SDK_VIEW's (unset, and SDK_VIEW the
-#   build root's AppKit view, the build root's overlays/sdk-metadata/foundation/overlay.json, else SDK_VIEW's), and
-#   each compile reads one view.
+#   build root's AppKit view, the build root's overlays/sdk-view, else SDK_VIEW's), each compile reading one view, as
+#   -isysroot <view>/sdk/MacOSX10.9.sdk -ivfsoverlay <view>/overlay.json.
 #   A fake compiler records its arguments and reads the YAML while it runs, and a fake clang its own. SKIPs without a shipyard.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -39,7 +40,7 @@ run() {  # run <env assignments>... -- the default mode over the fake toolchain
 rm -f "$T/argv"
 run || { cat "$T/log"; fail "make-selftest.sh failed with no importer"; }
 ! grep -q -e '-ivfsoverlay\|-iapinotes-modules' "$T/argv" || fail "importer flags without the variables: $(cat "$T/argv")"
-[ "$(grep -c "$T/work/overlays/sdk-metadata/appkit/overlay.json" "$T/log")" = 1 ] \
+[ "$(grep -c "$T/work/overlays/sdk-view-appkit" "$T/log")" = 1 ] \
   || fail "no one-line warning naming the missing SDK view: $(cat "$T/log")"
 
 rm -f "$T/argv" "$T/yaml-seen"
@@ -63,32 +64,33 @@ while IFS= read -r line; do
 done < "$T/argv"
 [ -s "$T/yaml-seen" ] || fail "the compiler read no YAML from the build root's importer"
 [ -z "$(ls -A "$T/tmp")" ] || fail "a temporary file is left in TMPDIR: $(ls -A "$T/tmp")"
-grep -q "$T/work/overlays/sdk-metadata/appkit/overlay.json" "$T/log" || fail "no warning naming the build root's missing SDK view: $(cat "$T/log")"
+grep -q "$T/work/overlays/sdk-view-appkit" "$T/log" || fail "no warning naming the build root's missing SDK view: $(cat "$T/log")"
 
-# The SDK view the overlays were built with: the build root's AppKit view (layered on the Foundation one), after
-# the importer's YAML, and SDK_VIEW overrides it.
-FV="$T/work/overlays/sdk-metadata/foundation/overlay.json" AV="$T/work/overlays/sdk-metadata/appkit/overlay.json"
-mkdir -p "$T/work/overlays/sdk-metadata/foundation" "$T/work/overlays/sdk-metadata/appkit"
-echo '{}' > "$FV"
+# The SDK view the overlays were built with: the build root's AppKit view (layered on the swift-foundation one), its
+# SDK the compile's and the YAML's, its overlay after the importer's YAML; SDK_VIEW overrides it.
+FV="$T/work/overlays/sdk-view" AV="$T/work/overlays/sdk-view-appkit" OV="$T/other-view"
+mkdir -p "$FV/sdk/MacOSX10.9.sdk"; echo '{}' > "$FV/overlay.json"
 rm -f "$T/argv"
 run || { cat "$T/log"; fail "make-selftest.sh failed with the Foundation view alone"; }
-! grep -q -e "sdk-metadata/foundation" "$T/argv" || fail "a test took the Foundation view, not the AppKit one: $(cat "$T/argv")"
+! grep -q -e "$FV/" "$T/argv" || fail "a test took the Foundation view, not the AppKit one: $(cat "$T/argv")"
 grep -q "$AV" "$T/log" || fail "no warning naming the missing AppKit view: $(cat "$T/log")"
-echo '{}' > "$AV"; echo '{}' > "$T/other-view.json"
+mkdir -p "$AV/sdk/MacOSX10.9.sdk" "$OV/sdk/MacOSX10.9.sdk"; echo '{}' > "$AV/overlay.json"; echo '{}' > "$OV/overlay.json"
 rm -f "$T/argv" "$T/yaml-seen"
 run || { cat "$T/log"; fail "make-selftest.sh failed with the build root's SDK view"; }
 [ "$(grep -c . "$T/argv")" = 2 ] || fail "not two compiles (-O, -Onone): $(cat "$T/argv")"
 while IFS= read -r line; do
-  case "$line" in *"<-Xcc><-ivfsoverlay><-Xcc><"*"><-Xcc><-ivfsoverlay><-Xcc><$AV><-Xcc><-iapinotes-modules><-Xcc><$T/work/overlays/src/apinotes>"*) ;;
+  case "$line" in *"<-sdk><$AV/sdk/MacOSX10.9.sdk>"*) ;; *) fail "a compile is not against the view's SDK: $line" ;; esac
+  case "$line" in *"<-Xcc><-ivfsoverlay><-Xcc><"*"><-Xcc><-ivfsoverlay><-Xcc><$AV/overlay.json><-Xcc><-iapinotes-modules><-Xcc><$T/work/overlays/src/apinotes>"*) ;;
     *) fail "a compile lacks the build root's SDK view after the importer's YAML: $line" ;; esac
 done < "$T/argv"
-[ -s "$T/yaml-seen" ] && ! cmp -s "$T/yaml-seen" "$AV" || fail "the importer's YAML is not the first overlay"
-! grep -q "sdk-metadata/.*overlay.json" "$T/log" || fail "warned of an SDK view that is there: $(cat "$T/log")"
+recaulk_vfs_yaml "$AV/sdk/MacOSX10.9.sdk" "$T/work/overlays/recaulk-importer" "$T/want-view.yaml" || fail "recaulk_vfs_yaml failed"
+cmp -s "$T/want-view.yaml" "$T/yaml-seen" || fail "the importer's YAML is not lib.sh's for the view's SDK: $(cat "$T/yaml-seen")"
+! grep -q "warning" "$T/log" || fail "warned of an SDK view that is there: $(cat "$T/log")"
 rm -f "$T/argv"
-run SDK_VIEW="$T/other-view.json" || { cat "$T/log"; fail "make-selftest.sh failed with SDK_VIEW"; }
+run SDK_VIEW="$OV" || { cat "$T/log"; fail "make-selftest.sh failed with SDK_VIEW"; }
 while IFS= read -r line; do
-  case "$line" in *"<-ivfsoverlay><-Xcc><$T/other-view.json>"*) ;; *) fail "SDK_VIEW did not override the build root's: $line" ;; esac
-  case "$line" in *"$AV"*) fail "the build root's SDK view, though SDK_VIEW names another: $line" ;; esac
+  case "$line" in *"<-sdk><$OV/sdk/MacOSX10.9.sdk>"*"<-ivfsoverlay><-Xcc><$OV/overlay.json>"*) ;; *) fail "SDK_VIEW did not override the build root's: $line" ;; esac
+  case "$line" in *"$AV/"*) fail "the build root's SDK view, though SDK_VIEW names another: $line" ;; esac
 done < "$T/argv"
 
 # An Objective-C caller (objc/<dir>/): its library and its plain-Objective-C compiles read the AppKit view; its
@@ -101,12 +103,12 @@ objc_views() {  # objc_views <view of the library and of mrc..arc-modules> <view
   [ "$(grep -c -- '<-module-name><hb>' "$T/argv")" = 6 ] || fail "hb's library was not built once per variant: $(cat "$T/argv")"
   grep -- '<-module-name><hb>' "$T/argv" > "$T/hb-argv"
   while IFS= read -r line; do
-    case "$line" in *"<-Xcc><-ivfsoverlay><-Xcc><$1><"*) ;; *) fail "a build of hb's library does not read $1: $line" ;; esac
+    case "$line" in *"<-Xcc><-ivfsoverlay><-Xcc><$1/overlay.json><"*) ;; *) fail "a build of hb's library does not read $1: $line" ;; esac
   done < "$T/hb-argv"
   for v in mrc arc mrc-modules arc-modules objcxx objcxx-modules; do
     want="$1"; case "$v" in objcxx*) want="$2" ;; esac
     c="$(grep -- "/main-$v\.o>\$" "$T/cc-argv")" || fail "no compile for $v: $(cat "$T/cc-argv")"
-    case "$c" in *"<-ivfsoverlay><$want>"*) ;; *) fail "$v's compile does not read $want: $c" ;; esac
+    case "$c" in *"<-isysroot><$want/sdk/MacOSX10.9.sdk><-ivfsoverlay><$want/overlay.json>"*) ;; *) fail "$v's compile does not read $want: $c" ;; esac
     [ "$(printf '%s\n' "$c" | grep -o '<-ivfsoverlay>' | wc -l | tr -d ' ')" = 1 ] || fail "$v's compile reads more than one view: $c"
   done
 }
@@ -114,19 +116,19 @@ rm -f "$T/argv" "$T/cc-argv"
 run SELFTEST_SRC="$T/osrc" CLANG22_PREFIX="$T/c22" || { cat "$T/log"; fail "make-selftest.sh failed with an ObjC caller"; }
 objc_views "$AV" "$FV"
 rm -f "$T/argv" "$T/cc-argv"
-run SELFTEST_SRC="$T/osrc" CLANG22_PREFIX="$T/c22" OBJCXX_SDK_VIEW="$T/other-view.json" || { cat "$T/log"; fail "make-selftest.sh failed with OBJCXX_SDK_VIEW"; }
-objc_views "$AV" "$T/other-view.json"
+run SELFTEST_SRC="$T/osrc" CLANG22_PREFIX="$T/c22" OBJCXX_SDK_VIEW="$OV" || { cat "$T/log"; fail "make-selftest.sh failed with OBJCXX_SDK_VIEW"; }
+objc_views "$AV" "$OV"
 rm -f "$T/argv" "$T/cc-argv"
-run SELFTEST_SRC="$T/osrc" CLANG22_PREFIX="$T/c22" SDK_VIEW="$T/other-view.json" || { cat "$T/log"; fail "make-selftest.sh failed with SDK_VIEW and an ObjC caller"; }
-objc_views "$T/other-view.json" "$T/other-view.json"
+run SELFTEST_SRC="$T/osrc" CLANG22_PREFIX="$T/c22" SDK_VIEW="$OV" || { cat "$T/log"; fail "make-selftest.sh failed with SDK_VIEW and an ObjC caller"; }
+objc_views "$OV" "$OV"
 rm -f "$T/argv" "$T/cc-argv"
-rm "$FV"
+rm -r "$FV"
 run SELFTEST_SRC="$T/osrc" CLANG22_PREFIX="$T/c22" || { cat "$T/log"; fail "make-selftest.sh failed with an ObjC caller and no Foundation view"; }
 objc_views "$AV" "$AV"
 rm -f "$T/argv"
-if run OBJCXX_SDK_VIEW="$T/no-such-view.json"; then fail "OBJCXX_SDK_VIEW naming no file was accepted"; fi
-grep -q "$T/no-such-view.json" "$T/log" || fail "OBJCXX_SDK_VIEW's missing file was not named: $(cat "$T/log")"
-[ ! -e "$T/argv" ] || fail "compiled with OBJCXX_SDK_VIEW naming no file"
+if run OBJCXX_SDK_VIEW="$T/no-such-view"; then fail "OBJCXX_SDK_VIEW naming no SDK view was accepted"; fi
+grep -q "$T/no-such-view" "$T/log" || fail "OBJCXX_SDK_VIEW's missing view was not named: $(cat "$T/log")"
+[ ! -e "$T/argv" ] || fail "compiled with OBJCXX_SDK_VIEW naming no SDK view"
 rm -rf "$T/work/overlays"
 
 for v in RECAULK_IMPORTER APINOTES; do
@@ -136,7 +138,8 @@ for v in RECAULK_IMPORTER APINOTES; do
   [ ! -e "$T/argv" ] || fail "compiled with $v naming no directory"
 done
 rm -f "$T/argv"
-if run SDK_VIEW="$T/no-such-view.json"; then fail "SDK_VIEW naming no file was accepted"; fi
-grep -q "$T/no-such-view.json" "$T/log" || fail "SDK_VIEW's missing file was not named: $(cat "$T/log")"
-[ ! -e "$T/argv" ] || fail "compiled with SDK_VIEW naming no file"
+mkdir -p "$T/no-view"; echo '{}' > "$T/no-view/overlay.json"
+if run SDK_VIEW="$T/no-view"; then fail "SDK_VIEW naming no SDK view was accepted"; fi
+grep -q "$T/no-view" "$T/log" || fail "SDK_VIEW's missing view was not named: $(cat "$T/log")"
+[ ! -e "$T/argv" ] || fail "compiled with SDK_VIEW naming no SDK view"
 echo PASS

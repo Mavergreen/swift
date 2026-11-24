@@ -238,24 +238,27 @@ jobs:
           STAGE_HOST=arm64 sh scripts/stage-toolchain.sh "$SWIFT_BUILD/payload/toolchain-cross"
           du -sh "$SWIFT_BUILD/payload/toolchain-cross"; df -h "$RUNNER_TEMP" | tail -1
 
-      # Two batches: the four tools are arm64 (the family's arm64 pin, minOS 11.0 and SDK 11.3), the ten
-      # stdlib dylibs x86_64 (the 10.9 target, by their declared sdk-pin deviation).
+      # Three batches: the four tools are arm64 (the family's arm64 pin, minOS 11.0 and SDK 11.3), the ten
+      # stdlib dylibs x86_64 (the 10.9 target, by their declared sdk-pin deviation), and Recaulk's
+      # recaulk-materialize, which swiftc runs to make the SDK view, both (Recaulk's pkg's binary, as it ships it).
       - name: Compat guard over the cross toolchain payload (must pass)
         run: |
           P="$SWIFT_BUILD/payload/toolchain-cross/usr/local/mavergreen/swift-toolchain-cross"
           find "$P" -type f \( -perm -111 -o -name '*.dylib' \) \
             -exec sh -c 'file "$1" | grep -q Mach-O && echo "$1"' _ {} \; | sort > "$RUNNER_TEMP/cross-machos"
           cat "$RUNNER_TEMP/cross-machos"
-          # Exactly these fourteen, so nothing new in the payload goes unguarded.
+          # Exactly these fifteen, so nothing new in the payload goes unguarded.
           printf '%s\n' "$P/bin/clang" "$P/bin/dsymutil" "$P/bin/ld64.lld" "$P/bin/swift-frontend" \
+            "$P/lib/swift/sdk-view/bin/recaulk-materialize" \
             "$P/lib/swift/macosx/libswiftCore.dylib" "$P/lib/swift/macosx/libswiftSwiftOnoneSupport.dylib" \
             "$P/lib/swift/macosx/libswiftDarwin.dylib" "$P/lib/swift/macosx/libswiftObjectiveC.dylib" \
             "$P/lib/swift/macosx/libswiftDispatch.dylib" "$P/lib/swift/macosx/libswift_Concurrency.dylib" \
             "$P/lib/swift/macosx/libswiftCoreFoundation.dylib" "$P/lib/swift/macosx/libswiftCoreGraphics.dylib" \
             "$P/lib/swift/macosx/libswiftFoundation.dylib" "$P/lib/swift/macosx/libswiftAppKit.dylib" | sort > "$RUNNER_TEMP/cross-want"
           cmp -s "$RUNNER_TEMP/cross-machos" "$RUNNER_TEMP/cross-want" \
-            || { echo "::error::the cross payload's Mach-O files are not swift-frontend, ld64.lld, clang, dsymutil and the 10 stdlib dylibs"; diff "$RUNNER_TEMP/cross-want" "$RUNNER_TEMP/cross-machos"; exit 1; }
+            || { echo "::error::the cross payload's Mach-O files are not swift-frontend, ld64.lld, clang, dsymutil, recaulk-materialize and the 10 stdlib dylibs"; diff "$RUNNER_TEMP/cross-want" "$RUNNER_TEMP/cross-machos"; exit 1; }
           MAVERICKS_ALLOW_ARCHS=arm64 ./scripts/guard.sh "$P/bin/swift-frontend" "$P/bin/ld64.lld" "$P/bin/clang" "$P/bin/dsymutil"
+          MAVERICKS_ALLOW_ARCHS="arm64 x86_64" ./scripts/guard.sh "$P/lib/swift/sdk-view/bin/recaulk-materialize"
           ./scripts/guard.sh "$P/lib/swift/macosx/libswiftCore.dylib" "$P/lib/swift/macosx/libswiftSwiftOnoneSupport.dylib" \
             "$P/lib/swift/macosx/libswiftDarwin.dylib" "$P/lib/swift/macosx/libswiftObjectiveC.dylib" \
             "$P/lib/swift/macosx/libswiftDispatch.dylib" "$P/lib/swift/macosx/libswift_Concurrency.dylib" \
@@ -460,10 +463,14 @@ jobs:
             -exec sh -c 'file "$1" | grep -q Mach-O && echo "$1"' _ {} \; > "$RUNNER_TEMP/toolchain-machos"
           cat "$RUNNER_TEMP/toolchain-machos"
           # BSD xargs runs nothing on empty input, so an empty list would pass unguarded: expect
-          # swift-frontend, ld64.lld, clang, dsymutil and the ten stdlib dylibs, exactly.
+          # swift-frontend, ld64.lld, clang, dsymutil, recaulk-materialize and the ten stdlib dylibs, exactly.
           n="$(wc -l < "$RUNNER_TEMP/toolchain-machos" | tr -d ' ')"
-          [ "$n" -eq 14 ] || { echo "::error::the toolchain payload holds $n Mach-O files, not 14 (swift-frontend, ld64.lld, clang, dsymutil, 10 stdlib dylibs)"; exit 1; }
-          xargs ./scripts/guard.sh < "$RUNNER_TEMP/toolchain-machos"
+          [ "$n" -eq 15 ] || { echo "::error::the toolchain payload holds $n Mach-O files, not 15 (swift-frontend, ld64.lld, clang, dsymutil, recaulk-materialize, 10 stdlib dylibs)"; exit 1; }
+          # Recaulk's recaulk-materialize is its pkg's universal binary (arm64 and x86_64), guarded as that.
+          RM="$SWIFT_BUILD/payload/toolchain/usr/local/mavergreen/swift-toolchain/lib/swift/sdk-view/bin/recaulk-materialize"
+          grep -qx "$RM" "$RUNNER_TEMP/toolchain-machos" || { echo "::error::the toolchain payload has no $RM"; exit 1; }
+          grep -vx "$RM" "$RUNNER_TEMP/toolchain-machos" | xargs ./scripts/guard.sh
+          MAVERICKS_ALLOW_ARCHS="arm64 x86_64" ./scripts/guard.sh "$RM"
           # The builtins archive is not executable, so the list above misses it; guard it by name.
           ./scripts/guard.sh "$SWIFT_BUILD"/payload/toolchain/usr/local/mavergreen/swift-toolchain/lib/clang/*/lib/darwin/libclang_rt.osx.a
           # So is Recaulk's, whose members call each other: guarded linked whole (scripts/guard.sh --linked-with),
@@ -692,6 +699,7 @@ jobs:
           gh release download "$prev" -R "$GITHUB_REPOSITORY" -p "swift-runtime-$prev.pkg" -p "swift-toolchain-$prev.pkg" -p SHA256SUMS
           grep -E " swift-(runtime|toolchain)-$prev\.pkg\$" SHA256SUMS | sha256sum -c -
       - name: Install the pkgs, build the self-test with the installed swiftc, and gate it, on Mac OS X 10.9
+        id: vm
         uses: Mavergreen/mavericks-vm@v1
         env:
           SWIFT_FULL_VERSION: ${{ needs.version.outputs.version }}
@@ -725,8 +733,18 @@ jobs:
             # .swiftmodule files, which only the compiler that wrote them reads: build-cross's cross toolchain,
             # this release's Swift, as the native swiftc installed above is.
             SWIFTC=/usr/local/mavergreen/bin/swiftc SELFTEST_SUPPORT="$PWD/dist/selftest-support" MAVERICKS_BUILD_ROOT="$HOME/mm-build" DIST="$PWD/gate" sh make-selftest.sh
+            # platform: 10.9's sh (bash 3.2.53) has a set -e that does not stop for a failing ( ... && ... ) subshell.
             ( cd gate && tar -xzf swift-runtime-selftest.tar.gz && sh swift-runtime-selftest/run-selftest.sh --loads &&
-              sh swift-runtime-selftest/run-selftest.sh --gate )
+              sh swift-runtime-selftest/run-selftest.sh --gate ) || exit 1
             rc=0; MAVERICKS_BUILD_ROOT="$HOME/mm-smoke" sh tests/toolchain-smoke-test.sh || rc=$?
             [ "$rc" -ne 77 ] || { echo "the native toolchain smoke SKIPPED on 10.9"; exit 1; }
             exit "$rc"
+      # spec: mavericks-vm's logs-dir output -- on a failure, the boot's serial console and what the guest
+      #       logged; a guest that stops answering ssh (exit 255) is otherwise a log with no cause in it.
+      - name: Keep the 10.9 guest's logs when it fails
+        if: failure() && steps.vm.outputs.logs-dir != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: mavericks-vm-logs
+          path: ${{ steps.vm.outputs.logs-dir }}
+          if-no-files-found: warn

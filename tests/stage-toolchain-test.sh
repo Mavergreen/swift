@@ -15,10 +15,11 @@
 #   its dispatch/dispatch.h and pthread/qos.h go to lib/swift/recaulk-importer, with the module map that
 #   lists them and the same VERSION, and Dispatch.apinotes, Foundation.apinotes, CoreGraphics.apinotes and
 #   AppKit.apinotes (overlay-sources.sh's) to lib/swift/apinotes, and the CMake package (toolchain/cmake) to
-#   share/cmake/MavergreenSwift. The AppKit SDK view's two stamps (build.sh's, or a staged toolchain's
-#   lib/swift/sdk-view) go to lib/swift/sdk-view/stamps, each `<name> <pins.env's RECAULK_VERSION> <sha256>` or
-#   refused, with modules.txt beside them: each overlay compiled through a view, and the stamps it was compiled
-#   against.
+#   share/cmake/MavergreenSwift. Its bin/recaulk-materialize and share/sdk-metadata's recipes.json and
+#   profiles.json go to lib/swift/sdk-view at those paths, with swift-foundation.stamp and swift-appkit.stamp, the
+#   line that tool prints for --print-stamp --profile <profile> given those two by absolute path (a profile it
+#   prints none for is refused), and modules.txt: each staged overlay build.sh compiles against an SDK view, and
+#   the profiles of the views it was compiled against.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -75,7 +76,8 @@ cp -R "$W/recaulk" "$T/rk-old"; fake_recaulk_plist 19990101.1 > "$T/rk-old/maver
 if SWIFT_WORK="$W" sh "$REPO/scripts/stage-toolchain.sh" --recaulk "$T/rk-old" "$T/out-rk" 2> "$T/err"; then fail "staged Recaulk 19990101.1"; fi
 grep -q "19990101.1" "$T/err" && grep -q "$RECAULK_VERSION" "$T/err" || fail "did not name both Recaulk versions: $(cat "$T/err")"
 [ ! -e "$T/out-rk" ] || fail "wrote a payload before refusing Recaulk 19990101.1"
-for f in lib/librecaulk.a share/recaulk/notices.tsv mavergreen.plist include/recaulk/dispatch/dispatch.h include/recaulk/pthread/qos.h; do
+for f in lib/librecaulk.a share/recaulk/notices.tsv mavergreen.plist include/recaulk/dispatch/dispatch.h include/recaulk/pthread/qos.h \
+         bin/recaulk-materialize share/sdk-metadata/recipes.json share/sdk-metadata/profiles.json; do
   rm -rf "$T/rk-part"; cp -R "$W/recaulk" "$T/rk-part"; rm "$T/rk-part/$f"
   if SWIFT_WORK="$W" sh "$REPO/scripts/stage-toolchain.sh" --recaulk "$T/rk-part" "$T/out-rk" 2> "$T/err"; then fail "staged a Recaulk without $f"; fi
   grep -q "$T/rk-part/$f" "$T/err" || fail "did not name the missing $f: $(cat "$T/err")"
@@ -91,21 +93,13 @@ for an in Dispatch Foundation CoreGraphics AppKit; do
   mv "$T/apinotes-away" "$W/overlays/src/apinotes/$an.apinotes"
 done
 
-echo "-- refuses a build root without either SDK view stamp, or with one that is not <name> <RECAULK_VERSION> <sha256>, naming it, before writing anything"
-SV="$W/overlays/sdk-metadata/appkit/stamps"
+echo "-- refuses a Recaulk whose recaulk-materialize prints no stamp for a profile, naming it"
 for st in swift-foundation swift-appkit; do
-  mv "$SV/$st" "$T/stamp-away"
-  if SWIFT_WORK="$W" sh "$REPO/scripts/stage-toolchain.sh" --recaulk "$W/recaulk" "$T/out-st" 2> "$T/err"; then fail "staged without the $st stamp"; fi
-  grep -q "$SV/$st" "$T/err" || fail "did not name the missing $st stamp: $(cat "$T/err")"
-  [ ! -e "$T/out-st" ] || fail "wrote a payload before refusing a missing $st stamp"
-  for bad in "swift-other $RECAULK_VERSION $(printf '%064d' 0)" "$st 19990101.1 $(printf '%064d' 0)" "$st $RECAULK_VERSION abc" \
-             "$st $RECAULK_VERSION $(printf '%064d' 0) more" ""; do
-    printf '%s\n' "$bad" > "$SV/$st"
-    if SWIFT_WORK="$W" sh "$REPO/scripts/stage-toolchain.sh" --recaulk "$W/recaulk" "$T/out-st" 2> "$T/err"; then fail "staged the $st stamp '$bad'"; fi
-    grep -q "$SV/$st" "$T/err" || fail "did not name the bad $st stamp '$bad': $(cat "$T/err")"
-    [ ! -e "$T/out-st" ] || fail "wrote a payload before refusing the $st stamp '$bad'"
-  done
-  mv "$T/stamp-away" "$SV/$st"
+  rm -rf "$T/rk-st"; cp -R "$W/recaulk" "$T/rk-st"; mv "$T/rk-st/bin/recaulk-materialize" "$T/rk-st/bin/real"
+  printf '%s\n' '#!/bin/sh' "case \" \$* \" in *' --profile $st '*) exit 0 ;; esac" "exec \"$T/rk-st/bin/real\" \"\$@\"" \
+    > "$T/rk-st/bin/recaulk-materialize"; chmod 755 "$T/rk-st/bin/recaulk-materialize"
+  if SWIFT_WORK="$W" sh "$REPO/scripts/stage-toolchain.sh" --recaulk "$T/rk-st" "$T/out-st" 2> "$T/err"; then fail "staged with no $st stamp"; fi
+  grep -q "no stamp for the profile $st" "$T/err" || fail "did not name the profile $st: $(cat "$T/err")"
 done
 
 echo "-- refuses, naming them, when a reused build root holds more than one clang resource dir"
@@ -128,10 +122,12 @@ want="$(printf '%s\n' "$P/bin/clang" "$P/bin/clang.cfg" "$P/bin/clang++.cfg" "$P
   "$P/lib/recaulk/librecaulk.a" "$P/lib/recaulk/notices.tsv" "$P/lib/recaulk/VERSION" \
   "$P/lib/swift/apinotes/Dispatch.apinotes" "$P/lib/swift/apinotes/Foundation.apinotes" "$P/lib/swift/apinotes/CoreGraphics.apinotes" \
   "$P/lib/swift/apinotes/AppKit.apinotes" \
-  "$P/lib/swift/sdk-view/stamps/swift-foundation" "$P/lib/swift/sdk-view/stamps/swift-appkit" "$P/lib/swift/sdk-view/modules.txt" \
+  "$P/lib/swift/sdk-view/swift-appkit.stamp" "$P/lib/swift/sdk-view/modules.txt" \
   "$P/lib/swift/recaulk-importer/Dispatch.modulemap" \
   "$P/lib/swift/recaulk-importer/VERSION" "$P/lib/swift/recaulk-importer/dispatch/dispatch.h" \
   "$P/lib/swift/recaulk-importer/pthread/qos.h" \
+  "$P/lib/swift/sdk-view/bin/recaulk-materialize" "$P/lib/swift/sdk-view/swift-foundation.stamp" \
+  "$P/lib/swift/sdk-view/share/sdk-metadata/recipes.json" "$P/lib/swift/sdk-view/share/sdk-metadata/profiles.json" \
   "$P/lib/swift/macosx/SwiftOnoneSupport.swiftmodule/x86_64-apple-macos.swiftmodule" \
   "$P/lib/swift/macosx/Darwin.swiftmodule/x86_64-apple-macos.swiftmodule" \
   "$P/lib/swift/macosx/ObjectiveC.swiftmodule/x86_64-apple-macos.swiftmodule" \
@@ -173,20 +169,31 @@ cmp -s "$W/recaulk/include/recaulk/dispatch/dispatch.h" "$RI/dispatch/dispatch.h
 cmp -s "$W/recaulk/include/recaulk/pthread/qos.h" "$RI/pthread/qos.h" || fail "recaulk-importer/pthread/qos.h is not --recaulk's"
 cmp -s "$REPO/toolchain/Dispatch.modulemap" "$RI/Dispatch.modulemap" || fail "recaulk-importer/Dispatch.modulemap is not toolchain/Dispatch.modulemap"
 [ "$(cat "$RI/VERSION")" = "$RECAULK_VERSION" ] || fail "recaulk-importer/VERSION is $(cat "$RI/VERSION"), not $RECAULK_VERSION"
+# What swiftc makes every program's SDK view with: Recaulk's tool and data, and the stamp it printed for them.
+SV="$T/out/$P/lib/swift/sdk-view"
+cmp -s "$W/recaulk/bin/recaulk-materialize" "$SV/bin/recaulk-materialize" && [ -x "$SV/bin/recaulk-materialize" ] \
+  || fail "lib/swift/sdk-view/bin/recaulk-materialize is not --recaulk's, executable"
+for j in recipes profiles; do
+  cmp -s "$W/recaulk/share/sdk-metadata/$j.json" "$SV/share/sdk-metadata/$j.json" || fail "lib/swift/sdk-view's $j.json is not --recaulk's"
+done
+for st in swift-foundation swift-appkit; do
+  [ "$(cat "$SV/$st.stamp")" = '{"profile":"'"$st"'","recipes":"recaulk/share/sdk-metadata/recipes.json","profiles":"recaulk/share/sdk-metadata/profiles.json"}' ] \
+    || fail "lib/swift/sdk-view/$st.stamp is not the tool's --print-stamp line: $(cat "$SV/$st.stamp")"
+done
 for an in Dispatch Foundation CoreGraphics AppKit; do
   [ "$(cat "$T/out/$P/lib/swift/apinotes/$an.apinotes")" = "overlays/src/apinotes/$an.apinotes" ] \
     || fail "lib/swift/apinotes/$an.apinotes is not overlay-sources.sh's"
 done
-# The stamps of the view AppKit was compiled through, which holds the Foundation view's too, and which stamps
-# each overlay compiled through a view was compiled against (build.sh's step 5b).
-for st in swift-foundation swift-appkit; do
-  cmp -s "$SV/$st" "$T/out/$P/lib/swift/sdk-view/stamps/$st" || fail "lib/swift/sdk-view/stamps/$st is not the AppKit view's"
-done
-[ "$(cat "$T/out/$P/lib/swift/sdk-view/modules.txt")" = "AppKit swift-foundation swift-appkit
+# Which views each overlay was compiled against (build.sh's step 5b): AppKit the swift-appkit one, layered on
+# the swift-foundation one every other overlay but _Concurrency was compiled against.
+[ "$(cat "$SV/modules.txt")" = "AppKit swift-foundation swift-appkit
 CoreFoundation swift-foundation
 CoreGraphics swift-foundation
-Foundation swift-foundation" ] || fail "lib/swift/sdk-view/modules.txt is
-$(cat "$T/out/$P/lib/swift/sdk-view/modules.txt")"
+Darwin swift-foundation
+Dispatch swift-foundation
+Foundation swift-foundation
+ObjectiveC swift-foundation" ] || fail "lib/swift/sdk-view/modules.txt is
+$(cat "$SV/modules.txt")"
 for c in clang.cfg clang++.cfg; do
   cmp -s "$REPO/toolchain/clang.cfg" "$T/out/$P/bin/$c" || fail "bin/$c is not toolchain/clang.cfg"
 done
@@ -239,12 +246,10 @@ fi
 SWIFT_WORK="$W" sh "$REPO/scripts/stage-toolchain.sh" --recaulk "$W/recaulk" --overlays-optional --stdlib "$T/seedlib" "$T/out-seed" > "$T/seed.log" 2>&1 \
   || fail "--overlays-optional refused a stdlib without overlays: $(cat "$T/seed.log")"
 [ -f "$T/out-seed/$P/lib/swift/macosx/libswiftCore.dylib" ] || fail "--overlays-optional staged no libswiftCore"
-[ -z "$(cd "$T/out-seed/$P" && find . -name '*Darwin*' -o -name '*ObjectiveC*' -o -name '*Dispatch.swiftmodule*' -o -name 'libswiftDispatch*' -o -name '*Concurrency*' -o -name '*Builtin_float*' -o -name 'CoreFoundation.swiftmodule' -o -name 'CoreGraphics.swiftmodule' -o -name 'Foundation.swiftmodule' -o -name 'libswiftCoreFoundation*' -o -name 'libswiftCoreGraphics*' -o -name 'libswiftFoundation*' -o -name 'Foundation.apinotes' -o -name 'CoreGraphics.apinotes' -o -name 'AppKit.swiftmodule' -o -name 'libswiftAppKit*' -o -name 'AppKit.apinotes' -o -name 'sdk-view')" ] || fail "--overlays-optional staged an overlay it was not given"
-# Stamps without any overlay compiled through a view: no lib/swift/sdk-view either.
-cp -R "$T/out/$P/lib/swift/sdk-view" "$T/seedlib/sdk-view"
-SWIFT_WORK="$W" sh "$REPO/scripts/stage-toolchain.sh" --recaulk "$W/recaulk" --overlays-optional --stdlib "$T/seedlib" "$T/out-seed2" > "$T/seed.log" 2>&1 \
-  || fail "--overlays-optional refused a stdlib with stamps and no overlays: $(cat "$T/seed.log")"
-[ ! -e "$T/out-seed2/$P/lib/swift/sdk-view" ] || fail "--overlays-optional staged the stamps with no overlay compiled through a view"
+[ -z "$(cd "$T/out-seed/$P" && find . -name '*Darwin*' -o -name '*ObjectiveC*' -o -name '*Dispatch.swiftmodule*' -o -name 'libswiftDispatch*' -o -name '*Concurrency*' -o -name '*Builtin_float*' -o -name 'CoreFoundation.swiftmodule' -o -name 'CoreGraphics.swiftmodule' -o -name 'Foundation.swiftmodule' -o -name 'libswiftCoreFoundation*' -o -name 'libswiftCoreGraphics*' -o -name 'libswiftFoundation*' -o -name 'Foundation.apinotes' -o -name 'CoreGraphics.apinotes' -o -name 'AppKit.swiftmodule' -o -name 'libswiftAppKit*' -o -name 'AppKit.apinotes' -o -name 'modules.txt')" ] || fail "--overlays-optional staged an overlay it was not given"
+# The SDK view's tool, data and stamps are Recaulk's, staged all the same; no overlay was compiled against a view.
+[ -f "$T/out-seed/$P/lib/swift/sdk-view/swift-foundation.stamp" ] && [ -f "$T/out-seed/$P/lib/swift/sdk-view/swift-appkit.stamp" ] \
+  || fail "--overlays-optional staged no SDK-view stamps"
 SWIFT_WORK="$W" sh "$REPO/scripts/stage-toolchain.sh" --recaulk "$W/recaulk" --overlays-optional --frontend "$T/fe" --stdlib "$T/out/$P/lib/swift" --builtins "$T/other.a" "$T/out-opt" \
   || fail "--overlays-optional refused a stdlib with overlays"
 [ "$(cd "$T/out-opt" && find usr -type f | sort)" = "$want" ] || fail "--overlays-optional over a stdlib with overlays staged another payload"

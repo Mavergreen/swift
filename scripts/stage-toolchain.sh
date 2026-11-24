@@ -16,14 +16,13 @@
 #          VERSION, in lib/swift/recaulk-importer (what the swiftc wrapper's VFS overlay shows the clang
 #          importer, instead of the SDK's Dispatch module map alone); Dispatch.apinotes, Foundation.apinotes,
 #          CoreGraphics.apinotes and AppKit.apinotes, overlay-sources.sh's patched copies ($SWIFT_WORK/overlays/src/apinotes, or the
-#          staged toolchain --stdlib names), in lib/swift/apinotes,
+#          staged toolchain --stdlib names), in lib/swift/apinotes; its bin/recaulk-materialize and
+#          share/sdk-metadata/recipes.json and profiles.json, in lib/swift/sdk-view at those same relative paths,
+#          with swift-foundation.stamp and swift-appkit.stamp, the line `recaulk-materialize --print-stamp --profile
+#          <profile>` prints for them (what the swiftc wrapper materializes every program's SDK view with, and holds that
+#          view to; no SDK bytes are staged), and modules.txt: one line per staged overlay build.sh compiles against
+#          an SDK view, `<module> <profile>...`, the profiles of the views it was compiled against,
 #          the resource dir's apinotes the driver reads without a flag (skipped with the overlays under --overlays-optional);
-#          the stamps of the SDK view AppKit was compiled through, swift-foundation and swift-appkit (build.sh's
-#          $SWIFT_WORK/overlays/sdk-metadata/appkit/stamps, or the staged toolchain's lib/swift/sdk-view/stamps), each
-#          `<name> <pins.env's RECAULK_VERSION> <sha256>`, in lib/swift/sdk-view/stamps, with lib/swift/sdk-view/modules.txt
-#          beside them: one line per overlay compiled through an SDK view, `<module> <stamp>...`, the stamps it
-#          was compiled against (under --overlays-optional, a missing stamp, or no overlay compiled through a view,
-#          stages no lib/swift/sdk-view; a malformed stamp is refused all the same);
 #          the swiftc and ld wrappers; shipyard's SDK fetcher and the two scripts it sources; clang's
 #          clang.cfg and clang++.cfg; the CMake package MavergreenSwift (toolchain/cmake) in
 #          share/cmake/MavergreenSwift, where find_package looks under a CMAKE_PREFIX_PATH entry. STAGE_HOST x86_64 (the default) is the native toolchain,
@@ -101,32 +100,17 @@ for o in Darwin ObjectiveC Dispatch CoreFoundation CoreGraphics Foundation AppKi
     echo "stage-toolchain: $STDLIB has no $o.swiftmodule${lib:+ and $lib} -- run build.sh" >&2; exit 1
   fi
 done
-# spec: "The overlays" -- what a client's view must match: the stamps of the view AppKit was compiled through, which
-#       holds the Foundation view's too (build.sh's step 5b), each naming the Recaulk release whose declarations
-#       it shows, which is the one this toolchain carries. And which stamps each overlay was compiled against:
-#       step 5b compiles CoreFoundation, CoreGraphics and Foundation through the swift-foundation view, and AppKit
-#       through the swift-appkit view layered on it; the others through none. Under --overlays-optional a stdlib
-#       without both stamps, or without any overlay compiled through a view, stages no lib/swift/sdk-view.
+# spec: "The overlays" -- which views each overlay was compiled against: build.sh's step 5b compiles every overlay
+#       but AppKit against the swift-foundation view, and AppKit against the swift-appkit view layered on it;
+#       _Concurrency, built with the stdlib, against none.
 SDK_VIEW_MODULES="AppKit swift-foundation swift-appkit
 CoreFoundation swift-foundation
 CoreGraphics swift-foundation
-Foundation swift-foundation"
-if [ "$LAYOUT" = build ]; then _sv="$W/overlays/sdk-metadata/appkit/stamps"; else _sv="$STDLIB/sdk-view/stamps"; fi
-STAMPS=""; _sv_miss=""
-for _s in swift-foundation swift-appkit; do
-  if [ ! -f "$_sv/$_s" ]; then
-    if [ -n "$OVERLAYS_OPTIONAL" ]; then echo "stage-toolchain: no $_sv/$_s; --overlays-optional stages no lib/swift/sdk-view" >&2; _sv_miss=1; continue; fi
-    echo "stage-toolchain: no $_sv/$_s -- run build.sh" >&2; exit 1
-  fi
-  if [ "$(wc -l < "$_sv/$_s" | tr -d ' ')" != 1 ] \
-     || ! awk -v n="$_s" -v v="$RECAULK_VERSION" 'NF == 3 && $1 == n && $2 == v && length($3) == 64 && $3 !~ /[^0-9a-f]/ { ok = 1 } END { exit !ok }' "$_sv/$_s"; then
-    echo "stage-toolchain: $_sv/$_s is not '$_s $RECAULK_VERSION <sha256>': $(cat "$_sv/$_s")" >&2; exit 1
-  fi
-  STAMPS="$STAMPS $_sv/$_s"
-done
-[ -z "$_sv_miss" ] || STAMPS=""
+Darwin swift-foundation
+Dispatch swift-foundation
+Foundation swift-foundation
+ObjectiveC swift-foundation"
 SDK_VIEW_STAGED="$(printf '%s\n' "$SDK_VIEW_MODULES" | while read -r _m _st; do case " $MODULES " in (*" $_m "*) printf '%s %s\n' "$_m" "$_st" ;; esac; done)"
-[ -n "$SDK_VIEW_STAGED" ] || STAMPS=""
 
 # spec: INGREDIENTS.md "Recaulk in every program" -- the toolchain carries the Recaulk release pins.env
 #       names, the one the runtime's subsets come from, so both toolchains link the same bytes into every
@@ -134,7 +118,8 @@ SDK_VIEW_STAGED="$(printf '%s\n' "$SDK_VIEW_MODULES" | while read -r _m _st; do 
 if [ -z "$RECAULK" ]; then
   RECAULK="$(sh "$HERE/fetch-recaulk.sh")" || { echo "stage-toolchain: could not fetch Recaulk $RECAULK_VERSION" >&2; exit 1; }
 fi
-for f in lib/librecaulk.a share/recaulk/notices.tsv mavergreen.plist include/recaulk/dispatch/dispatch.h include/recaulk/pthread/qos.h; do
+for f in lib/librecaulk.a share/recaulk/notices.tsv mavergreen.plist include/recaulk/dispatch/dispatch.h include/recaulk/pthread/qos.h \
+         bin/recaulk-materialize share/sdk-metadata/recipes.json share/sdk-metadata/profiles.json; do
   [ -f "$RECAULK/$f" ] || { echo "stage-toolchain: no $RECAULK/$f -- is $RECAULK a Recaulk prefix?" >&2; exit 1; }
 done
 RK_V="$(sed -n '/<key>version<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' "$RECAULK/mavergreen.plist")"
@@ -179,14 +164,22 @@ cp "$RECAULK/share/recaulk/notices.tsv" "$P/lib/recaulk/notices.tsv"
 echo "$RK_V" > "$P/lib/recaulk/VERSION"
 recaulk_importer_layout "$RECAULK" "$HERE/toolchain/Dispatch.modulemap" "$RK_V" "$P/lib/swift/recaulk-importer" \
   || { echo "stage-toolchain: could not lay out $P/lib/swift/recaulk-importer" >&2; exit 1; }
+# spec: "The overlays" -- every program sees the SDK view the overlays were built with: Recaulk's profiles of these
+#       names over the user's own 10.9 SDK, which the swiftc wrapper materializes with this copy of Recaulk's tool
+#       and data (never an installed Recaulk, whose release could differ), and holds to the stamps written here.
+mkdir -p "$P/lib/swift/sdk-view/bin" "$P/lib/swift/sdk-view/share/sdk-metadata"
+SV="$(cd "$P/lib/swift/sdk-view" && pwd -P)"   # absolute: the tool refuses relative --recipes and --profiles
+cp "$RECAULK/bin/recaulk-materialize" "$SV/bin/recaulk-materialize"
+cp "$RECAULK/share/sdk-metadata/recipes.json" "$RECAULK/share/sdk-metadata/profiles.json" "$SV/share/sdk-metadata/"
+chmod 755 "$SV/bin/recaulk-materialize"
+for SDK_VIEW_PROFILE in swift-foundation swift-appkit; do
+  "$SV/bin/recaulk-materialize" --print-stamp --profile "$SDK_VIEW_PROFILE" --recipes "$SV/share/sdk-metadata/recipes.json" \
+    --profiles "$SV/share/sdk-metadata/profiles.json" > "$SV/$SDK_VIEW_PROFILE.stamp" && [ -s "$SV/$SDK_VIEW_PROFILE.stamp" ] \
+    || { echo "stage-toolchain: $SV/bin/recaulk-materialize printed no stamp for the profile $SDK_VIEW_PROFILE" >&2; exit 1; }
+done
+[ -z "$SDK_VIEW_STAGED" ] || printf '%s\n' "$SDK_VIEW_STAGED" > "$SV/modules.txt"
 # shellcheck disable=SC2086  # space-free paths: lib.sh refuses a build root with whitespace
 if [ -n "$APINOTES" ]; then mkdir -p "$P/lib/swift/apinotes" && cp $APINOTES "$P/lib/swift/apinotes/"; fi
-if [ -n "$STAMPS" ]; then
-  mkdir -p "$P/lib/swift/sdk-view/stamps"
-  # shellcheck disable=SC2086  # space-free paths: lib.sh refuses a build root with whitespace
-  cp $STAMPS "$P/lib/swift/sdk-view/stamps/"
-  printf '%s\n' "$SDK_VIEW_STAGED" > "$P/lib/swift/sdk-view/modules.txt"
-fi
 cp "$SB/share/swift/compatibility-symbols" "$P/share/swift/"
 for f in "$SB"/share/swift/diagnostics/*.db "$SB"/share/swift/diagnostics/*.strings \
          "$SB"/share/swift/diagnostics/*.yaml; do

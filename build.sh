@@ -375,44 +375,35 @@ RECAULK_DARWIN_A="$ROOT/recaulk-darwin.a"; RECAULK_DARWIN_UNX="$ROOT/recaulk-dar
 echo "    Recaulk $RECAULK_VERSION for Darwin: $RECAULK_DARWIN_SYMBOLS, $(grep -c . "$RECAULK_DARWIN_UNX") globals, all unexported"
 PYTHON="${PY:-python3}" sh "$HERE/scripts/overlay-sources.sh" "$ROOT/swift-6.2" "$ROOT/swift-5.4" "$ROOT/swift-5.2.5" "$ROOT/swift-4.0" "$ROOT/swift" "$ROOT/swift/utils/gyb" "$OVS" \
   || { echo "FAIL: could not lay out the overlays' sources"; exit 1; }
-# spec: "The overlays" -- the Foundation overlay's shims and sources are written against declarations the 10.9
-#       headers lack (NS_ASSUME_NONNULL, the collections' lightweight generics, ...), and the AppKit overlay's
-#       against AppKit's typed option sets, enums and strings, which Recaulk's sdk-metadata recipes declare over
-#       10.9's own headers: materialized here, by lib.sh's recaulk_sdk_metadata_vfs, as clang VFS overlays of the
-#       SDK the overlays are compiled against. Which recipes is Recaulk's to say: its profiles of these names, in
-#       share/sdk-metadata/profiles.json. The AppKit profile names every recipe the Foundation one does, so the AppKit
-#       view is layered on the Foundation one (lib.sh's sdk_view_layered holds it to that), and is the one view
-#       a client reads; CoreFoundation, CoreGraphics and Foundation are compiled against the Foundation view, so
-#       their modules do not change with AppKit's recipes. Each view holds stamps/<its profile>, lib.sh's
-#       recaulk_sdk_view_stamp, naming the Recaulk declarations it shows; the AppKit view, the one that ships,
-#       holds the Foundation view's too, naming what those three modules were compiled against.
-# spec: shipyard's materializer takes recipe ids, so lib.sh's recaulk_sdk_metadata_profile reads the profile's;
-#       when it takes PROFILE <name>, this name is what it is passed and that read goes.
-FOUNDATION_SDK_METADATA_PROFILE="swift-foundation"
-APPKIT_SDK_METADATA_PROFILE="swift-appkit"
-FOUNDATION_VFS="$ROOT/overlays/sdk-metadata/foundation/overlay.json"
-APPKIT_VFS="$ROOT/overlays/sdk-metadata/appkit/overlay.json"
-# sdk_view <profile> <overlay.json> -- Recaulk's sdk-metadata profile <profile>, materialized as the view
-# <overlay.json>, with stamps/<profile> beside it.
+# spec: "The overlays" -- the overlays are written against declarations the 10.9 headers lack (NS_ASSUME_NONNULL,
+#       the collections' lightweight generics, NSObject's hash a property, ...), and the AppKit overlay against
+#       AppKit's typed option sets, enums and strings, which Recaulk's sdk-metadata profiles of these names declare
+#       over 10.9's own headers. Recaulk's recaulk-materialize, from the release just fetched, makes each SDK view
+#       from the fetched SDK: the SDK a module is compiled against, and its clang VFS overlay, after the importer's.
+#       Every overlay but AppKit, and every test-support module, is compiled against the swift-foundation view: one
+#       view for that module graph, as a module built against another view of NSObject than its client's names
+#       what the client lacks. The swift-appkit profile names every recipe swift-foundation does, so its view is
+#       layered on the Foundation one (lib.sh's sdk_view_layered holds it to that): AppKit is compiled against it,
+#       and reads the same declarations of what it imports as they were compiled against. stage-toolchain.sh ships
+#       the same tool and data, with which every toolchain's swiftc makes the same views for every program. Each
+#       view holds the tool's stamp.json, naming the Recaulk release and profile it shows.
+SDK_VIEW_PROFILE="swift-foundation"
+APPKIT_SDK_VIEW_PROFILE="swift-appkit"
+SDK_PLAIN="$(sh "$SHIPYARD/fetch_sdk.sh")" || { echo "FAIL: could not fetch the 10.9 SDK"; exit 1; }
+SDK_VIEW="$ROOT/overlays/sdk-view"; APPKIT_SDK_VIEW="$ROOT/overlays/sdk-view-appkit"
+rm -rf "$SDK_VIEW" "$APPKIT_SDK_VIEW" "$ROOT/overlays/sdk-metadata"; mkdir -p "$ROOT/overlays"
+# sdk_view <profile> <out> -- Recaulk's profile <profile> of the plain SDK, materialized in <out>.
 sdk_view() {
-  _sv_d="$(dirname "$2")"
-  _sv_ids="$(recaulk_sdk_metadata_profile "$RECAULK_PREFIX/share/sdk-metadata/profiles.json" "$1")" \
-    || { echo "FAIL: could not read the sdk-metadata profile $1 from Recaulk $RECAULK_VERSION's $RECAULK_PREFIX/share/sdk-metadata/profiles.json: no such file, not JSON, not schema 1, no such profile, or recipes that are not plain ids (above)"; exit 1; }
-  # shellcheck disable=SC2086  # space-free recipe ids, which recaulk_sdk_metadata_profile holds them to
-  recaulk_sdk_metadata_vfs "$SDK_OVERLAYS" "$RECAULK_PREFIX/share/sdk-metadata/recipes.json" "$_sv_d" $_sv_ids \
-    || { echo "FAIL: could not materialize Recaulk's sdk-metadata profile $1"; exit 1; }
-  mkdir -p "$_sv_d/stamps" && recaulk_sdk_view_stamp "$RECAULK_PREFIX/share/sdk-metadata/profiles.json" "$1" "$RECAULK_VERSION" > "$_sv_d/stamps/$1" \
-    || { echo "FAIL: could not stamp $_sv_d with the profile $1"; exit 1; }
-  echo "    Recaulk $RECAULK_VERSION sdk-metadata profile $1: $2, stamped $(cut -d' ' -f3 < "$_sv_d/stamps/$1")"
+  "$RECAULK_PREFIX/bin/recaulk-materialize" --sdk "$SDK_PLAIN" --out "$2" --profile "$1" \
+    --recipes "$RECAULK_PREFIX/share/sdk-metadata/recipes.json" --profiles "$RECAULK_PREFIX/share/sdk-metadata/profiles.json" \
+    || { echo "FAIL: Recaulk $RECAULK_VERSION's recaulk-materialize could not make the SDK view $1 of $SDK_PLAIN (above)"; exit 1; }
+  echo "    Recaulk $RECAULK_VERSION SDK view $1: $2/sdk/MacOSX10.9.sdk, $2/overlay.json"
 }
-rm -rf "$ROOT/overlays/sdk-metadata" && mkdir -p "$ROOT/overlays/sdk-metadata" \
-  || { echo "FAIL: could not empty $ROOT/overlays/sdk-metadata"; exit 1; }
-sdk_view "$FOUNDATION_SDK_METADATA_PROFILE" "$FOUNDATION_VFS"
-sdk_view "$APPKIT_SDK_METADATA_PROFILE" "$APPKIT_VFS"
-sdk_view_layered "$(dirname "$FOUNDATION_VFS")" "$(dirname "$APPKIT_VFS")" \
-  || { echo "FAIL: the $APPKIT_SDK_METADATA_PROFILE view is not layered on the $FOUNDATION_SDK_METADATA_PROFILE view (above)"; exit 1; }
-cp "$(dirname "$FOUNDATION_VFS")/stamps/$FOUNDATION_SDK_METADATA_PROFILE" "$(dirname "$APPKIT_VFS")/stamps/" \
-  || { echo "FAIL: could not stamp the $APPKIT_SDK_METADATA_PROFILE view with $FOUNDATION_SDK_METADATA_PROFILE"; exit 1; }
+sdk_view "$SDK_VIEW_PROFILE" "$SDK_VIEW"
+sdk_view "$APPKIT_SDK_VIEW_PROFILE" "$APPKIT_SDK_VIEW"
+sdk_view_layered "$SDK_VIEW" "$APPKIT_SDK_VIEW" \
+  || { echo "FAIL: the $APPKIT_SDK_VIEW_PROFILE view is not layered on the $SDK_VIEW_PROFILE view (above)"; exit 1; }
+SDK_VIEW_SDK="$SDK_VIEW/sdk/MacOSX10.9.sdk"; SDK_VIEW_VFS="$SDK_VIEW/overlay.json"
 # host_object <object> clang|clang++ <source> [<flag>...] -- <source> compiled by the host clang against the
 # 10.9 SDK, with the stdlib's threading package and the runtime's headers, the build root prefix-mapped.
 host_object() {
@@ -425,10 +416,12 @@ host_object() {
     || { echo "FAIL: could not compile $_ho_s"; exit 1; }
 }
 # One line per module: build-module.sh <module> <link-name> [its options --] <sources>...
+# --view <dir> first compiles it against that SDK view instead of the swift-foundation one.
 build_overlay() {
+  _bo_v="$SDK_VIEW"; if [ "$1" = --view ]; then _bo_v="$2"; shift 2; fi
   _bo_m="$1"; _bo_l="$2"; shift 2
   SWIFT_WORK="$ROOT" SWIFTC="$TC/bin/swiftc" LLD="$LLD" sh "$HERE/scripts/build-module.sh" \
-    --name "$_bo_m" --link-name "$_bo_l" --sdk "$SDK_OVERLAYS" --resource-dir "$RES" \
+    --name "$_bo_m" --link-name "$_bo_l" --sdk "$_bo_v/sdk/MacOSX10.9.sdk" --sdk-view "$_bo_v/overlay.json" --resource-dir "$RES" \
     --availability "$ROOT/swift/utils/availability-macros.def" --work "$OVW/$_bo_m" --out "$RES/macosx" "$@" \
     || { echo "FAIL: could not build the $_bo_m overlay"; exit 1; }
   echo "    $_bo_m: $RES/macosx/$_bo_m.swiftmodule, $RES/macosx/$ARCH/lib$_bo_l.dylib"
@@ -483,8 +476,7 @@ build_overlay Dispatch swiftDispatch --I "$D/shims" --recaulk-importer "$DISPATC
   "$D/Block.swift" "$D/Data.swift" "$D/Dispatch.swift" "$D/IO.swift" "$D/Private.swift" "$D/Queue.swift" \
   "$D/Source.swift" "$D/Time.swift"
 # spec: "The overlays" -- CoreFoundation, CoreGraphics and Foundation, in the order they import each other, each
-#       against the SDK view Foundation's sources need (the profile above, which also edits CoreFoundation's
-#       headers, so all three see one view) and Dispatch's importer and API notes (CoreFoundation's clang module
+#       against the SDK view, as every overlay, and Dispatch's importer and API notes (CoreFoundation's clang module
 #       imports Dispatch's); Foundation and CoreGraphics read their API notes from the same directory. Each
 #       links the 10.9 frameworks 5.4's CMake names (FRAMEWORK_DEPENDS); 10.9's CoreGraphics is inside
 #       ApplicationServices, which re-exports it. Foundation takes 5.4's flags (-sil-inline-generics,
@@ -495,10 +487,9 @@ build_overlay Dispatch swiftDispatch --I "$D/shims" --recaulk-importer "$DISPATC
 host_object "$ROOT/overlays/obj/DataThunks.m.o" clang "$OVS/Foundation/DataThunks.m" -x objective-c
 host_object "$ROOT/overlays/obj/BundleLookup.mm.o" clang++ "$OVS/Foundation/BundleLookup.mm" -x objective-c++ -std=c++17 -fno-exceptions -fno-rtti
 build_overlay CoreFoundation swiftCoreFoundation --I "$OVS/CoreFoundation/shims" --recaulk-importer "$DISPATCH_IMPORTER" \
-  --apinotes "$OVS/apinotes" --flag -Xcc --flag -ivfsoverlay --flag -Xcc --flag "$FOUNDATION_VFS" \
-  --flag -framework --flag CoreFoundation -- "$OVS/CoreFoundation/CoreFoundation.swift"
+  --apinotes "$OVS/apinotes" --flag -framework --flag CoreFoundation -- "$OVS/CoreFoundation/CoreFoundation.swift"
 build_overlay CoreGraphics swiftCoreGraphics --recaulk-importer "$DISPATCH_IMPORTER" --apinotes "$OVS/apinotes" \
-  --flag -Xcc --flag -ivfsoverlay --flag -Xcc --flag "$FOUNDATION_VFS" --flag -framework --flag ApplicationServices -- \
+  --flag -framework --flag ApplicationServices -- \
   "$OVS/CoreGraphics/CoreGraphics.swift" "$OVS/CoreGraphics/Private.swift" "$OVS/CoreGraphics/CGFloat.swift"
 # Every .swift overlay-sources.sh laid out for Foundation, in C collation, so the compile is the same on every host;
 # none (an unmatched glob, which would be passed on as the literal ./*.swift) fails before any compile.
@@ -508,7 +499,7 @@ FOUNDATION_SOURCES="$(cd "$OVS/Foundation" && printf '%s\n' ./*.swift | LC_ALL=C
 *}" ] || { echo "FAIL: $OVS/Foundation holds no .swift sources -- overlay-sources.sh laid out none"; exit 1; }
 # shellcheck disable=SC2086  # the laid-out Foundation sources, space-free names (overlay-sources.sh's)
 build_overlay Foundation swiftFoundation --I "$OVS/CoreFoundation/shims" --I "$OVS/Foundation/shims" --recaulk-importer "$DISPATCH_IMPORTER" \
-  --apinotes "$OVS/apinotes" --flag -Xcc --flag -ivfsoverlay --flag -Xcc --flag "$FOUNDATION_VFS" \
+  --apinotes "$OVS/apinotes" \
   --flag -Xllvm --flag -sil-inline-generics --flag -Xllvm --flag -sil-partial-specialization \
   --flag -framework --flag Foundation --flag -framework --flag CoreFoundation \
   --link "$ROOT/overlays/obj/DataThunks.m.o" --link "$ROOT/overlays/obj/BundleLookup.mm.o" -- $FOUNDATION_SOURCES
@@ -523,8 +514,8 @@ APPKIT_SOURCES="$(cd "$OVS/AppKit" && printf '%s\n' ./*.swift | LC_ALL=C sort | 
 [ -f "${APPKIT_SOURCES%%
 *}" ] || { echo "FAIL: $OVS/AppKit holds no .swift sources -- overlay-sources.sh laid out none"; exit 1; }
 # shellcheck disable=SC2086  # the laid-out AppKit sources, space-free names (overlay-sources.sh's)
-build_overlay AppKit swiftAppKit --recaulk-importer "$DISPATCH_IMPORTER" --apinotes "$OVS/apinotes" \
-  --flag -Xcc --flag -ivfsoverlay --flag -Xcc --flag "$APPKIT_VFS" --flag -framework --flag AppKit -- $APPKIT_SOURCES
+build_overlay --view "$APPKIT_SDK_VIEW" AppKit swiftAppKit --recaulk-importer "$DISPATCH_IMPORTER" --apinotes "$OVS/apinotes" \
+  --flag -framework --flag AppKit -- $APPKIT_SOURCES
 
 # spec: "Upstream tests" -- upstream's own Darwin, ObjectiveC, Concurrency and AppKit tests run on the 10.9 gate;
 #       most import StdlibUnittest: it, and the three modules it imports, are built here with build-module.sh, as their
@@ -587,7 +578,7 @@ build_support() {
   _bs_m="$1"; shift
   # shellcheck disable=SC2086  # SUPPORT_FLOOR: one word, or none
   SWIFT_WORK="$ROOT" SWIFTC="$TC/bin/swiftc" LLD="$LLD" sh "$HERE/scripts/build-module.sh" \
-    --name "$_bs_m" --link-name "swift$_bs_m" --sdk "$SDK_OVERLAYS" --resource-dir "$RES" \
+    --name "$_bs_m" --link-name "swift$_bs_m" --sdk "$SDK_VIEW_SDK" --sdk-view "$SDK_VIEW_VFS" --resource-dir "$RES" \
     --availability "$ROOT/swift/utils/availability-macros.def" --work "$SUW/work/$_bs_m" --out "$SUP" $SUPPORT_FLOOR "$@" \
     || { echo "FAIL: could not build the test-support module $_bs_m"; exit 1; }
 }

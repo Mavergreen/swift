@@ -1,5 +1,4 @@
 // selftest: also -swift-version 6
-// selftest: needs the SDK view
 // foundation_overlay_test.swift — the Foundation, CoreFoundation and CoreGraphics overlays (Swift 5.4's) on 10.9.
 //
 // `import Foundation` here is libswiftFoundation.dylib's module over 10.9's own Foundation.framework, read

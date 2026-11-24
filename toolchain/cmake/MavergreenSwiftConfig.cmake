@@ -54,9 +54,11 @@ endif()
 set(CMAKE_Swift_COMPILER "${_mgs_swiftc}" CACHE FILEPATH "Swift for Mavericks' swiftc")
 enable_language(Swift)
 # The SDK: CMAKE_OSX_SYSROOT must be the Mac OS X 10.9 SDK, which Objective-C reads, and Swift reads the same.
-# platform: swiftc records the SDK version in what it links only from an SDK's SDKSettings.json, which the
-#           10.9 SDK lacks; the family's toolchain file pins it bare. The toolchain's fetch_sdk.sh gives a copy
-#           of the pinned SDK with one, which Swift reads instead when the sysroot is that SDK without it.
+# spec: "The overlays" -- the toolchain's swiftc makes its SDK view, SDKSettings.json included (from which swiftc
+#       records the SDK version in what it links), from the plain SDK, by its real path. So Swift is handed the plain
+#       SDK the sysroot is: the sysroot itself (the family's toolchain file pins it bare) or, for a copy that adds
+#       SDKSettings.json beside links into it (fetch_sdk.sh's MAVERICKS_SDK_SETTINGS_JSON=1), the SDK its
+#       SDKSettings.plist is of.
 if(NOT CMAKE_OSX_SYSROOT)
   message(FATAL_ERROR "MavergreenSwift: CMAKE_OSX_SYSROOT is not set; set it to the Mac OS X 10.9 SDK "
                       "(shipyard's MavericksToolchain.cmake does)")
@@ -72,25 +74,8 @@ if(NOT _mgs_sdk_version MATCHES "^10\\.9(\\.|$)")
   message(FATAL_ERROR "MavergreenSwift: CMAKE_OSX_SYSROOT ${CMAKE_OSX_SYSROOT} is not the Mac OS X 10.9 SDK "
                       "(its SDKSettings.plist says '${_mgs_sdk_version}')")
 endif()
-if(EXISTS "${CMAKE_OSX_SYSROOT}/SDKSettings.json")
-  set(MavergreenSwift_SDK "${CMAKE_OSX_SYSROOT}")
-else()
-  execute_process(COMMAND "${CMAKE_COMMAND}" -E env MAVERICKS_SDK_SETTINGS_JSON=1
-                          sh "${MavergreenSwift_PREFIX}/libexec/mavergreen-swift/fetch_sdk.sh"
-                  OUTPUT_VARIABLE MavergreenSwift_SDK OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE _mgs_rc)
-  set(_mgs_same FALSE)
-  if(_mgs_rc EQUAL 0 AND EXISTS "${MavergreenSwift_SDK}/SDKSettings.json")
-    file(REAL_PATH "${MavergreenSwift_SDK}/SDKSettings.plist" _mgs_theirs)
-    file(REAL_PATH "${CMAKE_OSX_SYSROOT}/SDKSettings.plist" _mgs_ours)
-    if(_mgs_theirs STREQUAL _mgs_ours)
-      set(_mgs_same TRUE)
-    endif()
-  endif()
-  if(NOT _mgs_same)
-    message(FATAL_ERROR "MavergreenSwift: CMAKE_OSX_SYSROOT ${CMAKE_OSX_SYSROOT} has no SDKSettings.json, and the "
-                        "toolchain's copy of the pinned 10.9 SDK with one ('${MavergreenSwift_SDK}') is not of it")
-  endif()
-endif()
+file(REAL_PATH "${CMAKE_OSX_SYSROOT}/SDKSettings.plist" _mgs_plist)
+get_filename_component(MavergreenSwift_SDK "${_mgs_plist}" DIRECTORY)
 # platform: CMake would hand swiftc -sdk ${CMAKE_OSX_SYSROOT}, and the wrapper reads $SDKROOT from wherever the
 #           build runs; Swift has no compiler launcher in CMake, so each Swift rule runs swiftc with SDKROOT set
 #           to the SDK resolved here, which the wrapper passes as -sdk and roots its importer overlay at.

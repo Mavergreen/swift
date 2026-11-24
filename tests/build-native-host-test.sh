@@ -264,20 +264,31 @@ grep -qxF -e "  -DMAVERGREEN_CONCURRENCY_LINK_FLAGS=$R/swift/work/recaulk-concur
 # SwiftStdlib version is 10.9 there), and the shipped overlays' build_overlay never does.
 if awk '/^build_overlay\(\) \{/,/^}/' "$REPO/build.sh" | grep -q -e '--runtime-floor'; then fail "build_overlay passes --runtime-floor: a shipped module's availability would be 10.9"; fi
 awk '/^build_overlay\(\) \{/,/^}/' "$REPO/build.sh" | grep -q 'build-module.sh' || fail "no build_overlay calling build-module.sh in build.sh"
+# spec: "The overlays" -- one SDK view for the module graph: every overlay, as every program, is compiled against
+#       recaulk-materialize's swift-foundation view, its sdk/MacOSX10.9.sdk and its overlay.json; AppKit's
+#       against the swift-appkit view layered on it (sdk-view-test.sh).
+BO="$(awk '/^build_overlay\(\) \{/,/^}/' "$REPO/build.sh")"
+printf '%s\n' "$BO" | grep -qF -e '_bo_v="$SDK_VIEW"; if [ "$1" = --view ]' \
+  && printf '%s\n' "$BO" | grep -qF -e '--sdk "$_bo_v/sdk/MacOSX10.9.sdk" --sdk-view "$_bo_v/overlay.json"' \
+  || fail "build_overlay does not compile against the SDK view"
+grep -q '^  "$RECAULK_PREFIX/bin/recaulk-materialize" --sdk "$SDK_PLAIN" --out "$2" --profile "$1"' "$REPO/build.sh" \
+  && grep -q '^sdk_view "$SDK_VIEW_PROFILE" "$SDK_VIEW"$' "$REPO/build.sh" \
+  && grep -q '^sdk_view "$APPKIT_SDK_VIEW_PROFILE" "$APPKIT_SDK_VIEW"$' "$REPO/build.sh" \
+  || fail "build.sh does not make the SDK views with Recaulk's recaulk-materialize"
 # Step 5b builds the overlays in the order they import each other, Foundation's three after Dispatch: CoreFoundation,
 # CoreGraphics, then Foundation, which links 10.9's Foundation and CoreFoundation frameworks, as CoreGraphics links
 # ApplicationServices (10.9's CoreGraphics is inside it); Foundation's two Objective-C files go to its link; then
 # AppKit, which links 10.9's AppKit framework, through the AppKit SDK view and the API notes; step 7 checks every
 # one of them.
-ORDER="$(sed -n 's/^build_overlay \([A-Za-z]*\) .*/\1/p' "$REPO/build.sh" | tr '\n' ' ')"
+ORDER="$(sed -n 's/^build_overlay \(--view [^ ]* \)\{0,1\}\([A-Za-z]*\) .*/\2/p' "$REPO/build.sh" | tr '\n' ' ')"
 [ "$ORDER" = "Darwin ObjectiveC Dispatch CoreFoundation CoreGraphics Foundation AppKit " ] || fail "step 5b builds the overlays in the order: $ORDER"
-OV="$(awk '/^build_overlay AppKit /,/[^\\]$/' "$REPO/build.sh")"
-for w in '--recaulk-importer "$DISPATCH_IMPORTER"' '--apinotes "$OVS/apinotes"' '--flag -Xcc --flag -ivfsoverlay --flag -Xcc --flag "$APPKIT_VFS"' \
+OV="$(awk '/^build_overlay --view "\$APPKIT_SDK_VIEW" AppKit /,/[^\\]$/' "$REPO/build.sh")"
+for w in '--recaulk-importer "$DISPATCH_IMPORTER"' '--apinotes "$OVS/apinotes"' '--view "$APPKIT_SDK_VIEW"' \
          '--flag -framework --flag AppKit' '$APPKIT_SOURCES'; do
   printf '%s\n' "$OV" | grep -qF -e "$w" || fail "the AppKit overlay's build_overlay lacks $w: $OV"
 done
 # Only AppKit's overlay links the AppKit framework, so no headless program loads it.
-[ "$(awk '$1 == "build_overlay" { m = $2; on = 1 } on && /-framework --flag AppKit/ { print m } on && !/\\$/ { on = 0 }' "$REPO/build.sh" | sort -u)" = AppKit ] \
+[ "$(awk '$1 == "build_overlay" { m = ($2 == "--view") ? $4 : $2; on = 1 } on && /-framework --flag AppKit/ { print m } on && !/\\$/ { on = 0 }' "$REPO/build.sh" | sort -u)" = AppKit ] \
   || fail "an overlay other than AppKit links the AppKit framework"
 OV="$(awk '/^build_overlay Foundation /,/[^\\]$/' "$REPO/build.sh")"
 for w in '--flag -framework --flag Foundation' '--flag -framework --flag CoreFoundation' 'BundleLookup.mm.o' 'DataThunks.m.o'; do
@@ -302,7 +313,7 @@ out="$(OVS="$T/ovs" sh -c "set -u; $FS
 echo \"\$FOUNDATION_SOURCES\"" 2>&1)" || fail "refused two sources: $out"
 [ "$(printf '%s' "$out" | tr '\n' ' ')" = "$T/ovs/Foundation/a.swift $T/ovs/Foundation/b.swift" ] || fail "Foundation's sources are [$out]"
 # AppKit's, the same way.
-AS="$(awk '/^# Every \.swift overlay-sources\.sh laid out for AppKit/,/^build_overlay AppKit /' "$REPO/build.sh" | sed '$d')"
+AS="$(awk '/^# Every \.swift overlay-sources\.sh laid out for AppKit/,/^build_overlay --view "\$APPKIT_SDK_VIEW" AppKit /' "$REPO/build.sh" | sed '$d')"
 [ -n "$AS" ] || fail "no listing of AppKit's sources in build.sh"
 mkdir -p "$T/ovs/AppKit"
 rc=0; out="$(OVS="$T/ovs" sh -c "set -u; $AS
@@ -360,13 +371,17 @@ chmod +x "$S5/tc/bin/"* "$S5/py" "$S5/here/scripts/build-module.sh"
 support() {  # $1 = the probe's answer; the cut's output in $T/out, and UPSTREAM_LISTS's last line
   : > "$T/log"
   ( set -eu; export FAKE_LOG="$T/log" FAKE_PROBE="$1"
-    ROOT="$S5/root" HERE="$S5/here" TC="$S5/tc" PY="$S5/py" ARCH=x86_64 DEPLOYMENT=10.9 SDK_OVERLAYS="$S5/sdk" PM_C="" CXX_LIBCXX=""
+    ROOT="$S5/root" HERE="$S5/here" TC="$S5/tc" PY="$S5/py" ARCH=x86_64 DEPLOYMENT=10.9 SDK_OVERLAYS="$S5/sdk" SDK_VIEW_SDK="$S5/sdk" SDK_VIEW_VFS="$S5/sdk/overlay.json" PM_C="" CXX_LIBCXX=""
     RES="$S5/res" LLD=/usr/bin/true
     . "$T/support.sh"; echo "UPSTREAM_LISTS=$UPSTREAM_LISTS" ) > "$T/out" 2>&1
 }
 support pass || fail "step 5b's test support failed with a compiler that declares async for 10.9: $(cat "$T/out")"
 grep -q '^swiftc .*-typecheck' "$T/log" || fail "step 5b did not probe the host compiler: $(cat "$T/log")"
 grep -q 'test support: with Concurrency' "$T/out" || fail "step 5b did not say it builds test support with Concurrency: $(cat "$T/out")"
+for m in SwiftPrivate SwiftPrivateLibcExtras SwiftPrivateThreadExtras StdlibUnittest; do
+  grep -q "^build-module.sh .*--name $m .*--sdk $S5/sdk --sdk-view $S5/sdk/overlay.json" "$T/log" \
+    || fail "$m is not built against the SDK view: $(cat "$T/log")"
+done
 for m in SwiftPrivate SwiftPrivateLibcExtras SwiftPrivateThreadExtras StdlibUnittest; do
   grep -q "^build-module.sh .*--name $m .*--runtime-floor" "$T/log" || fail "with Concurrency, $m is built without --runtime-floor: $(cat "$T/log")"
 done

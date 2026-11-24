@@ -1,0 +1,1 @@
+On 10.9 NSObject's hash, description and debugDescription are now properties: override them with var, since override func hash() no longer compiles, and NSObject() is no longer optional.

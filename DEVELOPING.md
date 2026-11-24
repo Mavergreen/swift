@@ -103,7 +103,7 @@ must have compiler patch 0003 (INGREDIENTS.md): an earlier release refuses `type
 toolchain as `SWIFTC` instead (it prints the command). The tests marked `// selftest: needs the SDK view` (an
 Objective-C caller is marked through its Swift files), and
 the upstream layers whose lists are so marked (`appkit.list`), are left out there, each saying so, unless
-`SDK_VIEW` names the view (`$S/work/overlays/sdk-metadata/appkit/overlay.json`): the installed swiftc applies none.
+`SDK_VIEW` names the AppKit view (`$S/work/overlays/sdk-view-appkit`): the installed swiftc applies only the Foundation one.
 
 From nothing to a gated runtime takes about 35 minutes on a 6-core Mac Pro. `build-llvm.sh` is the long
 one-time step; each later runtime build takes about 5 minutes. The first runs also fetch the two SDKs and
