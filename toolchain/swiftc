@@ -103,6 +103,8 @@ VSDK="$VIEW/sdk/MacOSX10.9.sdk"
 #       script cannot source lib.sh once installed). Its roots are the view's SDK path, so the YAML is
 #       written for each view. The driver gets it before the view's overlay.json, the order make-selftest.sh
 #       gives them in. recaulk_vfs_yaml <sdk> <importer> <out.yaml>
+# platform: 'case-sensitive' is 'false': on a case-insensitive host clang's module search reaches the SDK's own dispatch/module.map
+#           through the real filesystem while this overlay names Dispatch; 'true' gives Dispatch two module maps (built in .../dispatch, now in .../Dispatch).
 recaulk_vfs_yaml() {
   case "$1$2" in *\'*|*'
 '*) echo "swiftc: a quote or newline in '$1' or '$2' cannot be written to a YAML string" >&2; return 1 ;; esac

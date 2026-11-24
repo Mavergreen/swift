@@ -148,6 +148,8 @@ source_stamp() {
 # each SDK. toolchain/swiftc carries a copy of these lines, which it cannot source this file to share
 # (tests/swiftc-wrapper-test.sh keeps them the same). Fails for a path holding a quote, which would end a YAML
 # string early.
+# platform: 'case-sensitive' is 'false': on a case-insensitive host clang's module search reaches the SDK's own dispatch/module.map
+#           through the real filesystem while this overlay names Dispatch; 'true' gives Dispatch two module maps (built in .../dispatch, now in .../Dispatch).
 recaulk_vfs_yaml() {
   case "$1$2" in *\'*|*'
 '*) echo "recaulk_vfs_yaml: a quote or newline in '$1' or '$2' cannot be written to a YAML string" >&2; return 1 ;; esac
