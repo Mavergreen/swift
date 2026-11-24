@@ -770,7 +770,7 @@ compiler_patches() {
 # selftest_corpus_without_view <tests-dir> <out-dir> -- copies each <tests-dir>/*.swift into <out-dir> but those
 # whose leading comment lines hold `// selftest: needs the SDK view` (make-selftest.sh's usage), and prints the
 # names of those it leaves out, each after a space, on one line: the corpus a swiftc that does not apply the SDK
-# view the Foundation overlays were built with can build.
+# view the overlays were built with (the AppKit view, the Foundation overlays' with AppKit's facts on it) can build.
 selftest_corpus_without_view() {
   mkdir -p "$2" || return 1
   _cv_left=""

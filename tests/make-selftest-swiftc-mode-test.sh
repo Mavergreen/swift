@@ -29,7 +29,7 @@
 #   compile its -fobjc-arc, -fmodules, -x objective-c++ and -fno-cxx-modules (with the OBJC_CALLER_NOTE the
 #   caller prints, saying so) as named, each link Cocoa and the
 #   rpaths @loader_path/. and the runtime's, an ObjC++ one as C++; SDK_VIEW reaches those compiles alone (clang's with
-#   SDKROOT as its SDK); a missing clang22, or a caller that does not build, fails the bundle, naming it. A fake
+#   SDKROOT as its SDK), and OBJCXX_SDK_VIEW takes its place in the objcxx compiles; a missing clang22, or a caller that does not build, fails the bundle, naming it. A fake
 #   compiler, a fake clang and fake install_name_tools record their calls.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -298,6 +298,18 @@ objc_checks /usr/local/mavergreen/swift-runtime/lib/swift
 [ "$(grep -c -- "^-isysroot $T/My.sdk -ivfsoverlay $T/view.json .* -c " "$T/cc-calls")" = 6 ] || fail "the caller's compile lacks the SDK or view: $(cat "$T/cc-calls")"
 grep -q -- "-O $T/osrc/zz_test.swift -o $B/zz_test\$" "$T/calls" || fail "a tests/*.swift took the view in SWIFTC= mode: $(cat "$T/calls")"
 
+echo "-- tests/objc/: OBJCXX_SDK_VIEW takes SDK_VIEW's place in the objcxx compiles (clang's), not in the library's"
+rm -f "$T/calls" "$T/cc-calls"
+tarball="$(unset SWIFT_RUNTIME_PREFIX; PATH="$T/bin:$PATH" CLANG22_PREFIX="$T/c22" SWIFTC="$T/fake-swiftc" SDK_VIEW="$T/view.json" \
+  OBJCXX_SDK_VIEW="$T/cxx-view.json" SDKROOT="$T/My.sdk" SELFTEST_SRC="$T/osrc" DIST="$T/dist" sh "$REPO/make-selftest.sh" | tail -1)"
+objc_checks /usr/local/mavergreen/swift-runtime/lib/swift
+[ "$(grep -c -- "^-Xcc -ivfsoverlay -Xcc $T/view.json -emit-library .*-module-name hb " "$T/calls")" = 6 ] \
+  || fail "the library's builds do not all read SDK_VIEW: $(cat "$T/calls")"
+for v in $VARIANTS; do
+  want="$T/view.json"; case "$v" in objcxx*) want="$T/cxx-view.json" ;; esac
+  grep -q -- "^-isysroot $T/My.sdk -ivfsoverlay $want .* -o [^ ]*/main-$v\.o\$" "$T/cc-calls" || fail "$v's compile does not read $want: $(cat "$T/cc-calls")"
+done
+
 echo "-- tests/objc/: no clang22 fails the bundle, naming it"
 if ( unset SWIFT_RUNTIME_PREFIX SDK_VIEW; PATH="$T/bin:$PATH" CLANG22_PREFIX="$T/no-clang22" SWIFTC="$T/fake-swiftc" SELFTEST_SRC="$T/osrc" DIST="$T/dist" \
      sh "$REPO/make-selftest.sh" > /dev/null 2> "$T/err" ); then fail "made a bundle with ObjC callers and no clang22"; fi
@@ -313,7 +325,7 @@ rm -f "$T/c22/bin/clang"
 # lib.sh's selftest_corpus_without_view: what SWIFTC= mode builds while the toolchain's swiftc lacks the SDK view
 # (toolchain-smoke-test.sh): every test but those whose leading comment lines hold `// selftest: needs the SDK view`,
 # whose names it prints, sorted; a marker past the leading comments is no marker. In this repo, the tests that
-# import Foundation and objc_overlay_test (whose hash override is the view's property) are the marked ones.
+# import Foundation or Cocoa and objc_overlay_test (whose hash override is the view's property) are the marked ones.
 . "$REPO/lib.sh"
 mkdir -p "$T/cv/src"
 printf '%s\n' '// selftest: also -swift-version 6' '// selftest: needs the SDK view' 'import Foundation' > "$T/cv/src/b.swift"
@@ -325,8 +337,8 @@ left="$(selftest_corpus_without_view "$T/cv/src" "$T/cv/out")" || fail "selftest
 [ "$(ls "$T/cv/out" | tr '\n' ' ')" = "c.swift d.swift " ] || fail "the corpus holds $(ls "$T/cv/out" | tr '\n' ' ')"
 cmp -s "$T/cv/src/c.swift" "$T/cv/out/c.swift" || fail "c.swift was not copied as it is"
 left="$(selftest_corpus_without_view "$REPO/tests" "$T/cv/repo")" || fail "selftest_corpus_without_view failed on tests/"
-[ "$left" = " foundation_overlay_test.swift objc_overlay_test.swift" ] || fail "in tests/, it left out [$left]"
+[ "$left" = " appkit_overlay_test.swift foundation_overlay_test.swift objc_overlay_test.swift" ] || fail "in tests/, it left out [$left]"
 for f in "$T"/cv/repo/*.swift; do
-  if grep -q '^import Foundation$' "$f"; then fail "${f##*/} imports Foundation, and is not marked as needing the SDK view"; fi
+  if grep -q '^import \(Foundation\|AppKit\|Cocoa\)$' "$f"; then fail "${f##*/} imports Foundation, AppKit or Cocoa, and is not marked as needing the SDK view"; fi
 done
 echo "PASS"

@@ -4,7 +4,8 @@
 // belongs to this user (kCGSessionUserIDKey == getuid()) and is on the console (kCGSessionOnConsoleKey). It
 // prints which, and then:
 //   bitmap  an NSBitmapImageRep drawn into through +[NSGraphicsContext graphicsContextWithBitmapImageRep:],
-//           checked by pixel: tried and asserted either way, since it needs no window;
+//           checked by pixel: tried and asserted either way, since it needs no window; and another filled by
+//           Probe.swift's +fillRed:, through the AppKit overlay's NSRect.fill(), checked the same way;
 //   window  [NSApplication sharedApplication], a borderless, buffered, deferred NSWindow never ordered front,
 //           an NSView in it, drawn into a bitmap: only with a usable session. Without one it prints
 //           "skipped: window: no window server session", and never counts as a pass (run-selftest.sh carries
@@ -83,6 +84,17 @@ static void bitmapDrawing(void) {
   expect(c != nil && fabs([c redComponent] - 1) < 0.01 && fabs([c greenComponent]) < 0.01, "colorAtXIsRed");
 }
 
+// Probe.swift's +fillRed: fills the left half of the rep, through the AppKit overlay's NSRect.fill().
+static void swiftFill(void) {
+  NSBitmapImageRep *rep = newRep();
+  expect(rep != nil && [rep bitmapData] != NULL, "swiftFillRepCreated");
+  if (rep == nil || [rep bitmapData] == NULL) return;
+  clear(rep);
+  [HLProbe fillRed:rep];
+  expect(pixelIs(rep, 1, 3, 255, 0, 0, 255), "swiftFilledPixelIsRed");
+  expect(pixelIs(rep, 6, 3, 0, 0, 0, 0), "swiftUnfilledPixelIsClear");
+}
+
 static void windowDrawing(void) {
   NSApplication *app = [NSApplication sharedApplication];
   expect(app != nil && NSApp == app, "sharedApplication");
@@ -123,6 +135,7 @@ int main(void) {
     printf("objc_appkit_headless: window server session: %s\n", haveSession ? "yes" : "no");
     fflush(stdout);
     bitmapDrawing();
+    swiftFill();
     const char *force = getenv("HL_FORCE_WINDOW");
     BOOL forced = !haveSession && force != NULL && strcmp(force, "1") == 0;
     BOOL windowRan = haveSession || forced;

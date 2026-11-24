@@ -12,9 +12,9 @@
 #          for a test whose code must compile as a Swift 6 client too; any other flags there fail the bundle.
 #          A test whose first line is `// selftest: skip: <reason>` is built
 #          in neither mode, saying why (none is so marked today). A leading comment line
-#          `// selftest: needs the SDK view` marks a test that compiles only against the SDK view the
-#          Foundation overlays were built with (SDK_VIEW below); it is built like any other here, and
-#          tests/toolchain-smoke-test.sh leaves it out of the corpus it builds while the toolchain's own
+#          `// selftest: needs the SDK view` marks a test that compiles only against the AppKit view (SDK_VIEW
+#          below), the Foundation overlays' view with AppKit's facts layered on it; it is built like any other
+#          here, and tests/toolchain-smoke-test.sh leaves it out of the corpus it builds while the toolchain's own
 #          swiftc does not apply that view.
 #          Two compilers:
 #            default          the swift.org toolchain build.sh expanded, for x86_64-apple-macosx10.9,
@@ -43,10 +43,13 @@
 #                             own, patched), when there; the tests that import Dispatch need both, and so do
 #                             those that import Foundation, whose Swift names come from its API notes.
 #                             SDK_VIEW=<file> is the SDK view (a clang VFS overlay) the importer reads the
-#                             10.9 headers through, after Recaulk's: unset, the one the CoreFoundation,
-#                             CoreGraphics and Foundation overlays were built with,
-#                             $WORK/overlays/sdk-metadata/foundation/overlay.json, or, when that is not
-#                             there, none, with a warning naming it. SWIFTC= mode passes none: that swiftc's own.
+#                             10.9 headers through, after Recaulk's: unset, the one the AppKit overlay was
+#                             built with, $WORK/overlays/sdk-metadata/appkit/overlay.json (the CoreFoundation,
+#                             CoreGraphics and Foundation overlays' view, with AppKit's facts layered on it),
+#                             or, when that is not there, none, with a warning naming it. SWIFTC= mode passes
+#                             none: that swiftc's own. OBJCXX_SDK_VIEW=<file> is the view the Objective-C
+#                             callers' objcxx compiles read instead (below): unset, the Foundation overlays'
+#                             own, $WORK/overlays/sdk-metadata/foundation/overlay.json, when there, else SDK_VIEW.
 #                             Each run's module cache is its own, as the importer's is keyed on none of these.
 #            SWIFTC=<swiftc>  exactly `$SWIFTC -O|-Onone <file> -o <out>`: this repo's own toolchain,
 #                             on 10.9, whose defaults supply target, SDK and rpath. With SWIFT_RUNTIME_PREFIX
@@ -67,7 +70,16 @@
 #          /usr/local/mavergreen/clang22's, the default mode's fetch-clang22.sh's. The default mode's clang reads its
 #          SDK (-isysroot) through SDK_VIEW, as its swiftc does. SWIFTC= mode gives these compiles, and only these,
 #          SDK_VIEW when it is set: the library's swiftc, and the clang, which then reads $SDKROOT, else the SDK
-#          fetch_sdk.sh gives with MAVERICKS_SDK_SETTINGS_JSON=1 (the toolchain's swiftc's), through it.
+#          fetch_sdk.sh gives with MAVERICKS_SDK_SETTINGS_JSON=1 (the toolchain's swiftc's), through it. In either
+#          mode the objcxx and objcxx-modules compiles (clang's, not the library's swiftc's) read OBJCXX_SDK_VIEW in
+#          SDK_VIEW's place (in SWIFTC= mode, unset, SDK_VIEW).
+#          platform: Recaulk 20261124.2's AppKit view declares NSImage's `@property BOOL template` for
+#          Objective-C++ too, where `template` is a keyword, so clang refuses an Objective-C++ unit that imports
+#          AppKit through it; later SDKs declare -isTemplate and -setTemplate: there instead. swiftc's importer
+#          reads the headers as Objective-C, so the library is built through the AppKit view either way, and only
+#          the Objective-C++ compiles read the Foundation overlays' view, whose AppKit headers are 10.9's, until
+#          Recaulk guards it. Its generated header names only the library's own classes and the SDK's, which both
+#          views declare.
 #          SELFTEST_SUPPORT=<dir> (scripts/stage-selftest-support.sh's layout, which build.sh stages as
 #          $SWIFT_BUILD/payload/selftest-support) adds upstream's own tests (spec: "Upstream tests"): each
 #          <dir>/upstream/<layer>/<path>.args, compiled from <path> (for a .gyb, gyb's output beside it) at
@@ -81,7 +93,8 @@
 #          one pair for both builds; and <dir>/lib, the test-support dylibs,
 #          is copied to the bundle's lib/, which that rpath reaches from upstream/bin/. The support
 #          modules are binary .swiftmodule files: the compiler here must be the release that built them.
-#          Env: MAVERICKS_BUILD_ROOT, SWIFT_WORK, TC (toolchain usr/), DIST (output dir), RECAULK_IMPORTER, SDK_VIEW, APINOTES,
+#          Env: MAVERICKS_BUILD_ROOT, SWIFT_WORK, TC (toolchain usr/), DIST (output dir), RECAULK_IMPORTER, SDK_VIEW,
+#          OBJCXX_SDK_VIEW, APINOTES,
 #          SWIFT_RUNTIME_PREFIX, SWIFTC, INSTALL_NAME_TOOL, CLANG22_PREFIX, SDKROOT, SELFTEST_SRC (the dir whose
 #          *.swift and objc/*/ are the tests, default this repo's tests/), SELFTEST_SUPPORT.
 set -eu
@@ -134,7 +147,7 @@ if [ -n "${SWIFTC:-}" ]; then
       "$INT" -rpath /usr/local/mavergreen/swift-runtime/lib/swift "$SWIFT_RUNTIME_PREFIX/lib/swift" "$_os_out" >&2
   }
   objc_clang() {
-    if [ -z "${SDK_VIEW:-}" ]; then "$OBJC_CLANG" "$@" >&2; return; fi
+    if [ -z "$CLANG_VIEW" ]; then "$OBJC_CLANG" "$@" >&2; return; fi
     if [ -z "$OBJC_SDK" ]; then
       if [ -n "${SDKROOT:-}" ]; then OBJC_SDK="$SDKROOT"
       else
@@ -142,8 +155,9 @@ if [ -n "${SWIFTC:-}" ]; then
         OBJC_SDK="$(MAVERICKS_SDK_SETTINGS_JSON=1 sh "$SHIPYARD/fetch_sdk.sh")" || { echo "make-selftest: could not fetch the 10.9 SDK" >&2; return 1; }
       fi
     fi
-    "$OBJC_CLANG" -isysroot "$OBJC_SDK" -ivfsoverlay "$SDK_VIEW" "$@" >&2
+    "$OBJC_CLANG" -isysroot "$OBJC_SDK" -ivfsoverlay "$CLANG_VIEW" "$@" >&2
   }
+  OBJCXX_SDK_VIEW="${OBJCXX_SDK_VIEW:-${SDK_VIEW:-}}"
 else
   TC="${TC:-${SWIFT_WORK:-$SWIFT_BUILD/work}/toolchain/usr}"
   [ -x "$TC/bin/swiftc" ] || { echo "make-selftest: no swiftc at $TC/bin/swiftc -- run build.sh first" >&2; exit 1; }
@@ -171,10 +185,9 @@ else
   # spec: "The overlays" -- the SDK view CoreFoundation, CoreGraphics and Foundation were built against (build.sh's
   #       FOUNDATION_VFS): their binary swiftmodules name clang declarations as that view shows them, so a test
   #       compiled against the bare 10.9 headers could fail to read them, or quietly see less API.
-  # platform: not yet the AppKit view layered on it (APPKIT_VFS): Recaulk 20261124.2's NSImage.h there declares
-  #           `@property BOOL template` for Objective-C++ too, where `template` is a keyword, so
-  #           tests/objc/appkit_headless's objcxx builds fail; later SDKs declare the two methods there instead.
-  SDK_VIEW_DEFAULT="$WORK/overlays/sdk-metadata/foundation/overlay.json"
+  #           The AppKit overlay's view (APPKIT_VFS) is that view with AppKit's facts layered on it, so the tests
+  #           read it; the Objective-C++ compiles read the Foundation one (OBJCXX_SDK_VIEW; see the usage).
+  SDK_VIEW_DEFAULT="$WORK/overlays/sdk-metadata/appkit/overlay.json"
   [ -n "${SDK_VIEW:-}" ] || ! [ -f "$SDK_VIEW_DEFAULT" ] || SDK_VIEW="$SDK_VIEW_DEFAULT"
   if [ -n "${SDK_VIEW:-}" ]; then
     [ -f "$SDK_VIEW" ] || { echo "make-selftest: SDK_VIEW=$SDK_VIEW is no file" >&2; exit 1; }
@@ -182,6 +195,10 @@ else
   else
     echo "make-selftest: warning: no $SDK_VIEW_DEFAULT (the overlays' SDK view), so the tests see the bare 10.9 headers" >&2
   fi
+  OBJCXX_VIEW_DEFAULT="$WORK/overlays/sdk-metadata/foundation/overlay.json"
+  [ -n "${OBJCXX_SDK_VIEW:-}" ] || ! [ -f "$OBJCXX_VIEW_DEFAULT" ] || OBJCXX_SDK_VIEW="$OBJCXX_VIEW_DEFAULT"
+  OBJCXX_SDK_VIEW="${OBJCXX_SDK_VIEW:-${SDK_VIEW:-}}"
+  [ -z "$OBJCXX_SDK_VIEW" ] || [ -f "$OBJCXX_SDK_VIEW" ] || { echo "make-selftest: OBJCXX_SDK_VIEW=$OBJCXX_SDK_VIEW is no file" >&2; exit 1; }
   if [ -n "${APINOTES:-}" ]; then
     [ -d "$APINOTES" ] || { echo "make-selftest: APINOTES=$APINOTES is no directory" >&2; exit 1; }
     IMPFLAGS="$IMPFLAGS -Xcc -iapinotes-modules -Xcc $APINOTES"
@@ -194,10 +211,11 @@ else
   }
   compile() { _c_o="$1" _c_s="$2" _c_out="$3"; shift 3; objc_swiftc "-$_c_o" "$_c_s" -o "$_c_out" "$@"; }
   # An Objective-C caller's clang: clang22's (CLANG22_PREFIX's, else fetch-clang22.sh's, fetched when a caller is
-  # built), reading the SDK its library's swiftc read, through the same SDK view (see SWIFTC= mode's).
+  # built), reading the SDK its library's swiftc read, through the same SDK view (see SWIFTC= mode's), but an
+  # Objective-C++ compile through OBJCXX_SDK_VIEW (CLANG_VIEW, below; see the usage).
   OBJC_CLANG="${CLANG22_PREFIX:+$CLANG22_PREFIX/bin/clang}"
   objc_clang() {
-    if [ -n "${SDK_VIEW:-}" ]; then set -- -ivfsoverlay "$SDK_VIEW" "$@"; fi
+    if [ -n "$CLANG_VIEW" ]; then set -- -ivfsoverlay "$CLANG_VIEW" "$@"; fi
     "$OBJC_CLANG" -isysroot "$SDK" "$@" >&2
   }
 fi
@@ -273,6 +291,8 @@ for d in "${SELFTEST_SRC:-$REPO/tests}"/objc/*/; do
   fi
   n="$(basename "$d")"
   for v in mrc arc mrc-modules arc-modules objcxx objcxx-modules; do
+    # CLANG_VIEW: the view objc_clang reads, the Objective-C++ compiles' own (see the usage).
+    case "$v" in objcxx*) CLANG_VIEW="$OBJCXX_SDK_VIEW" ;; *) CLANG_VIEW="${SDK_VIEW:-}" ;; esac
     objc_caller_build objc_swiftc objc_clang "$d" "$OBJD/$n" "$v" || { echo "make-selftest: objc_$n-$v did not build" >&2; exit 1; }
     cp "$OBJD/$n/objc_$n-$v" "$B/bin/"; echo "built: objc_$n-$v" >&2
   done
