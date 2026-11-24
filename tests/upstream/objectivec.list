@@ -56,7 +56,7 @@ include test/stdlib/NoFoundation.swift
 exclude test/stdlib/ObjCEvilClassInitialization.swift -- RUN uses %target-clang
 include test/stdlib/OptionalBridge.swift
 include test/stdlib/ParseFloat64-bridging.swift
-exclude test/stdlib/Reflection_objc.swift -- RUN uses %empty-directory(%t/cache)
+exclude test/stdlib/Reflection_objc.swift -- RUN uses %target-clang
 exclude test/stdlib/RuntimeObjC.swift -- RUN uses %target-clang
 include test/stdlib/SIMD.swift
 include test/stdlib/SetTrapsObjC.swift

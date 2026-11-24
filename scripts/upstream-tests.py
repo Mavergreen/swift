@@ -7,13 +7,15 @@
 #          upstream-tests.py check-line <tree> <path> [<variant>]
 #          Upstream Swift's own tests for a layer of the API stack, as the 10.9 gate runs them (spec: "Upstream
 #          tests"; the spike's 50-survey-tests.py, productized). <tree> is the pinned swift source; <layer> is
-#          darwin, objectivec or concurrency.
+#          darwin, objectivec, concurrency or appkit.
 #            survey        prints every candidate, sorted: each .swift or .swift.gyb under test/stdlib,
 #                          test/Concurrency/Runtime and validation-test/stdlib (no Inputs/) with a RUN: line,
 #                          as lit runs only those, that the layer's classifier picks. Darwin: it imports Darwin
 #                          (or Glibc), or is one of upstream's Darwin-named files (tgmath, POSIX, PrintFloat,
 #                          ...); ObjectiveC: it imports ObjectiveC or REQUIRES objc_interop (not Observation's);
-#                          Concurrency: test/Concurrency/Runtime, or REQUIRES concurrency.
+#                          Concurrency: test/Concurrency/Runtime, or REQUIRES concurrency; AppKit: it imports
+#                          AppKit or Cocoa (or a submodule of one), under test/Interpreter/SDK as well, where
+#                          upstream keeps its AppKit programs.
 #            check         fails unless <list> names every candidate exactly once, as `include <path>` or
 #                          `exclude <path> -- <reason>`, names no path that is not one, and each include's
 #                          compile-line translates. build.sh's step 5b runs it on each tests/upstream/*.list,
@@ -40,7 +42,8 @@
 #                          every released one there, compiler patch 0003's table below 10.14.4; lit's own
 #                          10.15 and up would build a program for the OS's runtime, not this one), and
 #                          %import-libdispatch, empty on Darwin (lit gives it a value only for
-#                          swift-corelibs-libdispatch). Beside an executable step it passes over a
+#                          swift-corelibs-libdispatch). lit's private module cache, %empty-directory(%t/cache)
+#                          and -module-cache-path %t/cache, is dropped: make-selftest.sh compiles with its own. Beside an executable step it passes over a
 #                          %target-typecheck-verify-swift step: that runs no code, only the compiler's
 #                          diagnostics on the build host, which no 10.9 run can add to. It refuses,
 #                          saying why, anything else: another substitution,
@@ -71,7 +74,8 @@ import sys
 
 DEPLOYMENT = "10.9"   # pins.env's DEPLOYMENT: what StdlibDeploymentTarget is clamped to, as lit clamps it to the OS it runs on
 ROOTS = ["test/stdlib", "test/Concurrency/Runtime", "validation-test/stdlib"]
-LAYERS = ["darwin", "objectivec", "concurrency"]
+LAYERS = ["darwin", "objectivec", "concurrency", "appkit"]
+LAYER_ROOTS = {"appkit": ROOTS + ["test/Interpreter/SDK"]}   # spec: "Upstream tests" -- the layer's own programs
 
 
 class Refused(Exception):
@@ -101,12 +105,14 @@ def layers_of(path, text):
         out.append("objectivec")
     if path.startswith("test/Concurrency/Runtime/") or re.search(r"\bconcurrency\b", req):
         out.append("concurrency")
+    if has(r"^\s*(@[_a-zA-Z]+\s+)*import\s+(AppKit|Cocoa)\b", text):
+        out.append("appkit")
     return out
 
 
 def survey(tree, layer):
     found = []
-    for root in ROOTS:
+    for root in LAYER_ROOTS.get(layer, ROOTS):
         for d, dirs, files in os.walk(os.path.join(tree, root)):
             dirs[:] = [x for x in dirs if x != "Inputs"]
             for f in files:
@@ -186,7 +192,14 @@ VALUED_FLAGS = {   # flag -> what its value must match
 
 
 def translate(words, abi):
-    sub = []
+    sub, words = [], list(words)
+    # lit's private module cache: the gate's compile has make-selftest.sh's own (see the usage).
+    while "-module-cache-path" in words:
+        i = words.index("-module-cache-path")
+        if i + 1 >= len(words) or words[i + 1] != "%t/cache":
+            raise Refused("RUN uses -module-cache-path %s, which no included test is known to need" %
+                          (words[i + 1] if i + 1 < len(words) else ""))
+        del words[i:i + 2]
     for w in words:
         if w == "%import-libdispatch":   # lit's value on Darwin: empty (see the usage)
             continue
@@ -420,7 +433,7 @@ def variants_of(tree, path):
                 f += ["-Xfrontend", "-disable-access-control"]
             simple.append((f, None if tail is None else check_args(tail)))
             continue
-        if re.fullmatch(r"%empty-directory\(%t\)|mkdir -p %t", c):
+        if re.fullmatch(r"%empty-directory\(%t(/cache)?\)|mkdir -p %t", c):
             continue
         m = re.fullmatch(r"%gyb %s -o (%t/[\w.-]+\.swift)", c)
         if m and path.endswith(".gyb"):

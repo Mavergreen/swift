@@ -526,8 +526,8 @@ APPKIT_SOURCES="$(cd "$OVS/AppKit" && printf '%s\n' ./*.swift | LC_ALL=C sort | 
 build_overlay AppKit swiftAppKit --recaulk-importer "$DISPATCH_IMPORTER" --apinotes "$OVS/apinotes" \
   --flag -Xcc --flag -ivfsoverlay --flag -Xcc --flag "$APPKIT_VFS" --flag -framework --flag AppKit -- $APPKIT_SOURCES
 
-# spec: "Upstream tests" -- upstream's own Darwin, ObjectiveC and Concurrency tests run on the 10.9 gate; most import
-#       StdlibUnittest: it, and the three modules it imports, are built here with build-module.sh, as their
+# spec: "Upstream tests" -- upstream's own Darwin, ObjectiveC, Concurrency and AppKit tests run on the 10.9 gate;
+#       most import StdlibUnittest: it, and the three modules it imports, are built here with build-module.sh, as their
 #       6.4.1 CMakeLists.txt lists their sources and flags, against the Darwin and ObjectiveC just built, with
 #       build-module.sh's --runtime-floor: they run only on this runtime, so every released SwiftStdlib version
 #       is 10.9 for them (upstream's tests, built for 10.9, call StdlibUnittest's runAllTestsAsync, which says
@@ -609,8 +609,9 @@ build_support StdlibUnittest $SUPPORT_CONCURRENCY --flag -D --flag MAVERICKS_NO_
   "$P/StringConvertible.swift" "$P/StringTestHelpers.swift" "$P/TestHelpers.swift" "$P/TypeIndexed.swift"
 SUPPORT_DYLIBS="$SUP/$ARCH/libswiftSwiftPrivate.dylib $SUP/$ARCH/libswiftSwiftPrivateLibcExtras.dylib $SUP/$ARCH/libswiftSwiftPrivateThreadExtras.dylib $SUP/$ARCH/libswiftStdlibUnittest.dylib"
 echo "    test support (never in a pkg): $SUP: SwiftPrivate, SwiftPrivateLibcExtras, SwiftPrivateThreadExtras, StdlibUnittest"
-# spec: "Upstream tests" -- tests/upstream/<layer>.list names every upstream test the layer's classifier
-#       picks from this tree, include or exclude with a reason: a Swift bump that adds one, or gives an included
+# spec: "Upstream tests" -- tests/upstream/<layer>.list (darwin, objectivec, concurrency, appkit) names every
+#       upstream test the layer's classifier picks from this tree, include or exclude with a reason: a Swift bump
+#       that adds one, or gives an included
 #       one a RUN: form, compiler flag or REQUIRES:/UNSUPPORTED: the script does not know, stops here until the
 #       list is reviewed (scripts/upstream-tests.py check; a changed source does not stop it).
 for l in "$HERE"/tests/upstream/*.list; do

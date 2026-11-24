@@ -4,8 +4,9 @@
 #   scripts/upstream-tests.py against a fixture tree. survey must print each test with a RUN: line that a
 #   layer's classifier picks (Darwin: imports Darwin, or is one of upstream's Darwin-named files;
 #   ObjectiveC: imports ObjectiveC or REQUIRES objc_interop; Concurrency: test/Concurrency/Runtime, or REQUIRES
-#   concurrency), from test/stdlib, test/Concurrency/Runtime and validation-test/stdlib, and nothing without a
-#   RUN: line. check must pass a list naming every candidate
+#   concurrency; AppKit: imports AppKit or Cocoa, or a submodule of one), from test/stdlib,
+#   test/Concurrency/Runtime and validation-test/stdlib, and for AppKit test/Interpreter/SDK too, and nothing
+#   without a RUN: line. check must pass a list naming every candidate
 #   once (include, or exclude with a reason), and fail on a missing candidate, a duplicate, a stray path, an
 #   exclude without a reason, an unknown verb, and an include whose compile-line refuses. compile-line must
 #   translate each RUN form it knows into swiftc arguments, one per line, accept a pipe into FileCheck (check-line prints its
@@ -13,7 +14,10 @@
 #   substitution, arguments or input handed to the test, and more than one executable step but for several
 #   %target-run-simple-* lines, each its own variant (variants counts them; compile-line <n> prints the nth).
 #   REQUIRES:/UNSUPPORTED: are lit's, comma lists included, against lit's default configuration (the
-#   just-built libraries: no back-deployment or OS runtime) with Concurrency and libdispatch.
+#   just-built libraries: no back-deployment or OS runtime) with Concurrency and libdispatch. lit's private
+#   module cache (%empty-directory(%t/cache), -module-cache-path %t/cache) is no step of the gate's: it builds
+#   with make-selftest.sh's own. Given a swift tree (SWIFT_TREE, else $MAVERICKS_BUILD_ROOT/swift/work/swift),
+#   every tests/upstream/*.list must cover its layer's candidates there, appkit.list among them.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 UT="$REPO/scripts/upstream-tests.py"
@@ -25,7 +29,8 @@ trap 'rm -rf "$T"' EXIT
 ut() { python3 -I "$UT" "$@"; }
 
 R="$T/tree"
-mkdir -p "$R/utils" "$R/test/stdlib/Inputs" "$R/test/Concurrency/Runtime" "$R/validation-test/stdlib"
+mkdir -p "$R/utils" "$R/test/stdlib/Inputs" "$R/test/Concurrency/Runtime" "$R/validation-test/stdlib" \
+  "$R/test/Interpreter/SDK/Inputs"
 printf '%s\n' '# comment' '' 'SwiftStdlib 5.1:macOS 10.15, iOS 13.0' 'SwiftStdlib 6.2:macOS 26.0' \
   'SwiftStdlib 9999:macOS 9999' > "$R/utils/availability-macros.def"
 t() {  # t <path> <line>... -- writes a fixture test
@@ -88,6 +93,18 @@ t test/Concurrency/Runtime/Conc.swift \
   '// UNSUPPORTED: back_deploy_concurrency' '// UNSUPPORTED: use_os_stdlib' '// UNSUPPORTED: freestanding' 'import _Concurrency'
 t test/stdlib/ConcReq.swift '// RUN: %target-run-simple-swift' '// REQUIRES: executable_test, concurrency' 'import Swift'
 t validation-test/stdlib/Neither.swift '// RUN: %target-run-simple-swift' 'import Swift'
+t test/Interpreter/SDK/Kit.swift '// RUN: %empty-directory(%t/cache)' '// RUN: %target-run-simple-swift(-module-cache-path %t/cache)' \
+  '// REQUIRES: executable_test' '#if os(macOS)' 'import AppKit' '#endif'
+t test/Interpreter/SDK/KitBuilt.swift '// RUN: %empty-directory(%t)' '// RUN: %empty-directory(%t/cache)' \
+  '// RUN: %target-build-swift -module-name FactoryTest %s -o %t/a.out -module-cache-path %t/cache' \
+  '// RUN: %target-codesign %t/a.out' '// RUN: %target-run %t/a.out | %FileCheck %s' 'import Cocoa'
+t test/Interpreter/SDK/KitSub.swift '// RUN: %target-run-simple-swift' 'import AppKit.NSPanGestureRecognizer'
+t test/Interpreter/SDK/KitObjc.swift '// RUN: %target-run-simple-swift' '// REQUIRES: objc_interop' 'import Darwin' 'import AppKit'
+t test/Interpreter/SDK/NotKit.swift '// RUN: %target-run-simple-swift' 'import Foundation' 'import AppKitten'
+t test/Interpreter/SDK/KitNoRun.swift '// REQUIRES: executable_test' 'import AppKit'
+t test/Interpreter/SDK/Inputs/KitHelper.swift '// RUN: %target-run-simple-swift' 'import AppKit'
+t test/Interpreter/Kit.swift '// RUN: %target-run-simple-swift' 'import AppKit'
+t validation-test/stdlib/KitArray.swift '// RUN: %target-run-simple-swift' 'import StdlibUnittest' 'import Cocoa'
 
 # (compile-line only: these import Swift, so they are no survey candidates)
 t test/stdlib/FlagExt.swift '// RUN: %target-run-simple-swift(-enable-experimental-feature Extern -Ounchecked)' 'import Swift'
@@ -116,6 +133,8 @@ t test/stdlib/FlagUpcoming.swift '// RUN: %target-run-simple-swift(-enable-upcom
 t test/stdlib/FlagStrict.swift '// RUN: %target-run-simple-swift(-strict-concurrency=minimal)' 'import Swift'
 t test/stdlib/TripleFuture.swift '// RUN: %target-run-simple-swift(-target %target-swift-9999-abi-triple)' 'import Swift'
 t test/stdlib/ReqBad.swift '// RUN: %target-run-simple-swift' '// REQUIRES: (executable_test' 'import Swift'
+t test/stdlib/CacheOther.swift '// RUN: %empty-directory(%t/other)' '// RUN: %target-run-simple-swift' 'import Swift'
+t test/stdlib/CacheAbs.swift '// RUN: %target-run-simple-swift(-module-cache-path /tmp/cache)' 'import Swift'
 
 echo "-- survey: each layer's candidates, sorted; nothing without a RUN: line, nothing in Inputs/"
 ut survey "$R" darwin > "$T/d" || fail "survey darwin failed"
@@ -135,6 +154,10 @@ diff "$T/o.want" "$T/o" > "$T/diff" || fail "survey objectivec: $(cat "$T/diff")
 printf '%s\n' test/Concurrency/Runtime/Conc.swift test/Concurrency/Runtime/FC.swift test/Concurrency/Runtime/Objc.swift \
   test/stdlib/ConcReq.swift test/stdlib/ReqComma.swift > "$T/c.want"
 diff "$T/c.want" "$T/c" > "$T/diff" || fail "survey concurrency: $(cat "$T/diff")"
+ut survey "$R" appkit > "$T/a" || fail "survey appkit failed"
+printf '%s\n' test/Interpreter/SDK/Kit.swift test/Interpreter/SDK/KitBuilt.swift test/Interpreter/SDK/KitObjc.swift \
+  test/Interpreter/SDK/KitSub.swift validation-test/stdlib/KitArray.swift > "$T/a.want"
+diff "$T/a.want" "$T/a" > "$T/diff" || fail "survey appkit: $(cat "$T/diff")"
 if ut survey "$R" nosuchlayer > /dev/null 2>&1; then fail "survey accepted an unknown layer"; fi
 
 echo "-- check: every candidate once, include or exclude -- reason"
@@ -243,6 +266,11 @@ cl test/stdlib/FlagSil.swift '-Xfrontend
 -sil-verify-all
 -module-name
 main'
+# lit's private module cache: the gate's compile has make-selftest.sh's own, so neither step is the test's.
+cl test/Interpreter/SDK/Kit.swift '-module-name
+main'
+cl test/Interpreter/SDK/KitBuilt.swift '-module-name
+FactoryTest'
 
 echo "-- variants: several %target-run-simple-* lines, each a build of its own"
 [ "$(ut variants "$R" test/stdlib/Simple.swift)" = 1 ] || fail "variants of Simple.swift: $(ut variants "$R" test/stdlib/Simple.swift)"
@@ -301,6 +329,8 @@ refuse test/stdlib/ReqUnknown.swift 'REQUIRES: some_feature_we_lack does not hol
 refuse test/stdlib/UnsMac.swift 'UNSUPPORTED: OS=macosx holds on 10.9'
 refuse test/stdlib/UnsNeg.swift 'holds on 10.9'
 refuse test/stdlib/ReqBad.swift 'does not parse'
+refuse test/stdlib/CacheOther.swift 'RUN uses %empty-directory'
+refuse test/stdlib/CacheAbs.swift 'RUN uses -module-cache-path /tmp/cache'
 refuse test/stdlib/TripleFuture.swift 'RUN uses %target-swift-9999-abi-triple, which names no macOS release'
 echo "-- check-line: a variant's FileCheck pipe, option by option (nothing at all when it has none)"
 chk() {  # chk <path> <variant> <expected output, one line per argument>
@@ -323,6 +353,7 @@ chk test/stdlib/FCPrefixes.swift "" 'filecheck
 chk test/stdlib/Checked.swift "" 'filecheck'
 chk test/stdlib/FCBuilt.swift "" 'filecheck'
 chk test/stdlib/FCLine.swift.gyb "" 'filecheck'
+chk test/Interpreter/SDK/KitBuilt.swift "" 'filecheck'
 ut check-line "$R" test/stdlib/Simple.swift > "$T/ck" 2> "$T/err" || fail "check-line refused Simple.swift: $(cat "$T/err")"
 [ ! -s "$T/ck" ] || fail "check-line printed for a test with no FileCheck pipe: $(cat "$T/ck")"
 ut check-line "$R" test/stdlib/Built.swift > "$T/ck" 2> "$T/err" || fail "check-line refused Built.swift"
@@ -353,4 +384,15 @@ fcrefuse test/stdlib/FCEmptyDir.swift 'RUN pipes %empty-directory(%t) into FileC
 fcrefuse test/stdlib/FCNoStep.swift 'RUN pipes no command into FileCheck'
 fcrefuse test/stdlib/FCGrep.swift 'RUN pipes into grep'
 fcrefuse test/stdlib/FCTwice.swift 'RUN pipes more than once'
+
+echo "-- the reviewed lists: every layer's, appkit.list among them, covers its candidates in a swift tree"
+[ -f "$REPO/tests/upstream/appkit.list" ] || fail "no tests/upstream/appkit.list"
+TREE="${SWIFT_TREE:-${MAVERICKS_BUILD_ROOT:-/nonexistent}/swift/work/swift}"
+if [ -f "$TREE/utils/availability-macros.def" ]; then
+  for l in "$REPO"/tests/upstream/*.list; do
+    ut check "$TREE" "$(basename "$l" .list)" "$l" > "$T/out" 2>&1 || fail "$(cat "$T/out")"
+  done
+else
+  echo "skipped: the reviewed lists against a swift tree: none at $TREE (SWIFT_TREE; build.sh's step 5b checks them)"
+fi
 echo "PASS"
