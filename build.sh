@@ -384,7 +384,8 @@ PYTHON="${PY:-python3}" sh "$HERE/scripts/overlay-sources.sh" "$ROOT/swift-6.2" 
 #       view is layered on the Foundation one (lib.sh's sdk_view_layered holds it to that), and is the one view
 #       a client reads; CoreFoundation, CoreGraphics and Foundation are compiled against the Foundation view, so
 #       their modules do not change with AppKit's recipes. Each view holds stamps/<its profile>, lib.sh's
-#       recaulk_sdk_view_stamp, naming the Recaulk declarations it shows.
+#       recaulk_sdk_view_stamp, naming the Recaulk declarations it shows; the AppKit view, the one that ships,
+#       holds the Foundation view's too, naming what those three modules were compiled against.
 # spec: shipyard's materializer takes recipe ids, so lib.sh's recaulk_sdk_metadata_profile reads the profile's;
 #       when it takes PROFILE <name>, this name is what it is passed and that read goes.
 FOUNDATION_SDK_METADATA_PROFILE="swift-foundation"
@@ -410,6 +411,8 @@ sdk_view "$FOUNDATION_SDK_METADATA_PROFILE" "$FOUNDATION_VFS"
 sdk_view "$APPKIT_SDK_METADATA_PROFILE" "$APPKIT_VFS"
 sdk_view_layered "$(dirname "$FOUNDATION_VFS")" "$(dirname "$APPKIT_VFS")" \
   || { echo "FAIL: the $APPKIT_SDK_METADATA_PROFILE view is not layered on the $FOUNDATION_SDK_METADATA_PROFILE view (above)"; exit 1; }
+cp "$(dirname "$FOUNDATION_VFS")/stamps/$FOUNDATION_SDK_METADATA_PROFILE" "$(dirname "$APPKIT_VFS")/stamps/" \
+  || { echo "FAIL: could not stamp the $APPKIT_SDK_METADATA_PROFILE view with $FOUNDATION_SDK_METADATA_PROFILE"; exit 1; }
 # host_object <object> clang|clang++ <source> [<flag>...] -- <source> compiled by the host clang against the
 # 10.9 SDK, with the stdlib's threading package and the runtime's headers, the build root prefix-mapped.
 host_object() {

@@ -233,6 +233,7 @@ recaulk_sdk_view_stamp() {
   case "$3" in ''|*[!A-Za-z0-9._-]*) echo "recaulk_sdk_view_stamp: '$3' is not a Recaulk version" >&2; return 1 ;; esac
   _rvs_ids="$(recaulk_sdk_metadata_profile "$1" "$2")" || return 1
   _rvs_sum="$(printf '%s\n' "$_rvs_ids" | LC_ALL=C sort | shasum -a 256 | awk '{ print $1 }')" || return 1
+  case "$_rvs_sum" in *[!0-9a-f]*|'') echo "recaulk_sdk_view_stamp: no sha256 of $2's ids" >&2; return 1 ;; esac
   case "$_rvs_sum" in ????????????????????????????????????????????????????????????????) ;;
     *) echo "recaulk_sdk_view_stamp: no sha256 of $2's ids" >&2; return 1 ;; esac
   echo "$2 $3 $_rvs_sum"
@@ -240,24 +241,31 @@ recaulk_sdk_view_stamp() {
 
 # sdk_view_layered <inner-dir> <outer-dir> -- succeeds when every header <inner-dir>/overlay.json names (a view
 # recaulk_sdk_metadata_vfs materialized) is named by <outer-dir>/overlay.json too, onto a copy of the same
-# bytes, so a module compiled against the inner view reads the same declarations through the outer one. It
-# fails, naming each header that differs or is missing, and when the inner view names none.
+# bytes, and the outer view names no other header outside System/Library/Frameworks/AppKit.framework/, so a
+# module compiled against the inner view (CoreFoundation, CoreGraphics, Foundation) reads the same declarations
+# through the outer one. It fails, naming each header that differs, is missing or is added, and when the inner
+# view names none.
 # platform: reads overlay.json as shipyard's materializer writes it: each root's "external-contents" line
-#           before its "name" line, one key to a line.
+#           before its "name" line, one key to a line; [ \t], not [[:space:]], for 10.9's awk.
 sdk_view_layered() {
   for _svl_d in "$1" "$2"; do
     [ -f "$_svl_d/overlay.json" ] || { echo "sdk_view_layered: no $_svl_d/overlay.json" >&2; return 1; }
   done
-  # One line per header the inner view names: the name, its copy in the inner view, and in the outer one, if any.
+  # One line per header: `L|<name>|<inner copy>|<outer copy, if any>` for each the inner view names, and
+  # `X|<name>` for each outside AppKit.framework only the outer view names. | is no whitespace, so read keeps an
+  # empty field where it is.
   _svl_rows="$(awk '
-    /"external-contents"[[:space:]]*:/ { e = $0; sub(/^[^:]*:[[:space:]]*"/, "", e); sub(/".*$/, "", e) }
-    /"name"[[:space:]]*:/ { n = $0; sub(/^[^:]*:[[:space:]]*"/, "", n); sub(/".*$/, "", n)
-      if (FILENAME == ARGV[1]) outer[n] = e; else print n "\t" e "\t" outer[n]; e = "" }' "$2/overlay.json" "$1/overlay.json")"
-  [ -n "$_svl_rows" ] || { echo "sdk_view_layered: $1/overlay.json names no header" >&2; return 1; }
+    /"external-contents"[ \t]*:/ { e = $0; sub(/^[^:]*:[ \t]*"/, "", e); sub(/".*$/, "", e) }
+    /"name"[ \t]*:/ { n = $0; sub(/^[^:]*:[ \t]*"/, "", n); sub(/".*$/, "", n)
+      if (FILENAME == ARGV[1]) outer[n] = e; else { inner[n] = 1; print "L|" n "|" e "|" outer[n] }; e = "" }
+    END { for (n in outer) if (!(n in inner) && index(n, "/System/Library/Frameworks/AppKit.framework/") == 0) print "X|" n }
+    ' "$2/overlay.json" "$1/overlay.json")"
+  case "$_svl_rows" in L*) ;; *) echo "sdk_view_layered: $1/overlay.json names no header" >&2; return 1 ;; esac
   _svl_bad=0
-  _svl_tab="$(printf '\t')"
-  while IFS="$_svl_tab" read -r _svl_n _svl_e _svl_o; do
-    if [ -z "$_svl_o" ]; then
+  while IFS='|' read -r _svl_k _svl_n _svl_e _svl_o; do
+    if [ "$_svl_k" = X ]; then
+      echo "sdk_view_layered: $2 names $_svl_n, which $1 does not, outside AppKit.framework" >&2; _svl_bad=1
+    elif [ -z "$_svl_o" ]; then
       echo "sdk_view_layered: $2 does not name $_svl_n, which $1 does" >&2; _svl_bad=1
     elif [ -z "$_svl_e" ] || ! cmp -s "$_svl_e" "$_svl_o"; then
       echo "sdk_view_layered: $2 maps $_svl_n onto other bytes than $1 does" >&2; _svl_bad=1

@@ -9,8 +9,9 @@
 #   any build root: the rewrite takes any spacing around a name's colon and a path holding regex and sed
 #   metacharacters, and fails, leaving nothing, when it moves no name or leaves one under the plain SDK.
 #   sdk_view_layered, on fixtures in any build root: a view layered on another names every header the other
-#   names, onto the same bytes; one that lacks a header, or maps it onto other bytes, is refused, naming the
-#   header, and so is an inner view that names none.
+#   names, onto the same bytes, and beyond them only AppKit's; one that lacks a header, maps it onto other
+#   bytes, or names a header outside AppKit.framework the other does not, is refused, naming the header, and
+#   so is an inner view that names none.
 #   The rest skips, saying so, without the SDKs, Recaulk or shipyard.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -53,7 +54,7 @@ mkdir -p "$T/fake/bad.sdk" "$T/fake/notsdk/System"; ln -s "$T/fake/notsdk/System
 rc=0; stub "$T/fake/bad.sdk" 2>/dev/null || rc=$?
 [ "$rc" -ne 0 ] || fail "accepted a view whose System is in no SDK"; [ ! -e "$T/sout" ] || fail "left $T/sout"
 
-echo "-- sdk_view_layered: every header the inner view names, the outer names onto the same bytes"
+echo "-- sdk_view_layered: every header the inner view names, the outer names onto the same bytes, and adds only AppKit's"
 # view <dir> <name>=<bytes>...: a view as shipyard's materializer writes it, each name onto headers/<basename>.
 view() {
   _v_d="$1"; shift; mkdir -p "$_v_d/headers"
@@ -67,9 +68,9 @@ view() {
     printf '\n  ],\n  "version" : 0\n}\n'; } > "$_v_d/overlay.json"
 }
 view "$T/l/inner" /sdk/A.h=a /sdk/B.h=b
-view "$T/l/outer" /sdk/B.h=b /sdk/C.h=c /sdk/A.h=a
+view "$T/l/outer" /sdk/B.h=b /sdk/System/Library/Frameworks/AppKit.framework/Headers/C.h=c /sdk/A.h=a
 sdk_view_layered "$T/l/inner" "$T/l/outer" 2> "$T/lerr" || fail "refused a view layered on another: $(cat "$T/lerr")"
-view "$T/l/lacks" /sdk/A.h=a /sdk/C.h=c
+view "$T/l/lacks" /sdk/A.h=a /sdk/System/Library/Frameworks/AppKit.framework/Headers/C.h=c
 rc=0; sdk_view_layered "$T/l/inner" "$T/l/lacks" 2> "$T/lerr" || rc=$?
 [ "$rc" -ne 0 ] || fail "accepted an outer view that lacks /sdk/B.h"
 grep -q '/sdk/B.h' "$T/lerr" || fail "the refusal did not name /sdk/B.h: $(cat "$T/lerr")"
@@ -77,6 +78,14 @@ view "$T/l/other" /sdk/A.h=a /sdk/B.h=changed
 rc=0; sdk_view_layered "$T/l/inner" "$T/l/other" 2> "$T/lerr" || rc=$?
 [ "$rc" -ne 0 ] || fail "accepted an outer view that maps /sdk/B.h onto other bytes"
 grep -q '/sdk/B.h' "$T/lerr" || fail "the refusal did not name /sdk/B.h: $(cat "$T/lerr")"
+view "$T/l/extra" /sdk/A.h=a /sdk/B.h=b /sdk/System/Library/Frameworks/Foundation.framework/Headers/D.h=d
+rc=0; sdk_view_layered "$T/l/inner" "$T/l/extra" 2> "$T/lerr" || rc=$?
+[ "$rc" -ne 0 ] || fail "accepted an outer view that adds a Foundation header the inner view lacks"
+grep -q 'Foundation.framework/Headers/D.h' "$T/lerr" || fail "the refusal did not name Foundation's D.h: $(cat "$T/lerr")"
+view "$T/l/beside" /sdk/A.h=a /sdk/B.h=b /sdk/System/Library/Frameworks/AppKitScripting.framework/Headers/E.h=e
+rc=0; sdk_view_layered "$T/l/inner" "$T/l/beside" 2> "$T/lerr" || rc=$?
+[ "$rc" -ne 0 ] || fail "accepted an outer view that adds AppKitScripting.framework's header, which is not AppKit's"
+grep -q 'AppKitScripting.framework/Headers/E.h' "$T/lerr" || fail "the refusal did not name E.h: $(cat "$T/lerr")"
 view "$T/l/empty"
 rc=0; sdk_view_layered "$T/l/empty" "$T/l/outer" 2>/dev/null || rc=$?
 [ "$rc" -ne 0 ] || fail "accepted an inner view that names no header"

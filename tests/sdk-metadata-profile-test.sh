@@ -23,6 +23,13 @@ echo "-- build.sh names each profile once, by one name, and copies no recipe id"
 grep -nE '(foundation|appkit|objc|coregraphics|corefoundation|cf|cg)-[a-z0-9.-]*-v[0-9]+' "$REPO/build.sh" \
   && fail "build.sh holds a recipe id of its own"
 grep -nE '(^|[^A-Za-z_])FSM([^A-Za-z_]|$)' "$REPO/build.sh" && fail "build.sh names the profile by an alias, FSM"
+echo "-- CoreFoundation, CoreGraphics and Foundation compile against the Foundation view, never the AppKit one"
+for m in CoreFoundation CoreGraphics Foundation; do
+  BO="$(awk -v m="$m" '$1 == "build_overlay" && $2 == m { on = 1 } on { print } on && !/\\$/ { on = 0 }' "$REPO/build.sh")"
+  [ -n "$BO" ] || fail "build.sh has no build_overlay $m"
+  printf '%s\n' "$BO" | grep -q '"\$FOUNDATION_VFS"' || fail "build_overlay $m does not name FOUNDATION_VFS"
+  printf '%s\n' "$BO" | grep -q 'APPKIT_VFS' && fail "build_overlay $m names APPKIT_VFS"
+done
 echo "-- build.sh's failure to read the profile names the file and what is wrong with it, not only a missing profile"
 FL="$(grep -A1 'recaulk_sdk_metadata_profile "' "$REPO/build.sh" | grep 'FAIL:' || :)"
 [ -n "$FL" ] || fail "build.sh has no FAIL after reading the profile"
