@@ -151,7 +151,7 @@ source_stamp() {
 recaulk_vfs_yaml() {
   case "$1$2" in *\'*|*'
 '*) echo "recaulk_vfs_yaml: a quote or newline in '$1' or '$2' cannot be written to a YAML string" >&2; return 1 ;; esac
-  printf '%s\n' '{' "  'version': 0," "  'case-sensitive': 'true'," "  'use-external-names': false," "  'roots': [" \
+  printf '%s\n' '{' "  'version': 0," "  'case-sensitive': 'false'," "  'use-external-names': false," "  'roots': [" \
     "    { 'name': '$1/usr/include/dispatch', 'type': 'directory'," \
     "      'contents': [ { 'name': 'module.map', 'type': 'file', 'external-contents': '$2/Dispatch.modulemap' }," \
     "                    { 'name': 'recaulk-dispatch.h', 'type': 'file', 'external-contents': '$2/dispatch/dispatch.h' } ] }," \
