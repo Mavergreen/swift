@@ -234,6 +234,8 @@ grep -qF "'$VIEW/sdk/MacOSX10.9.sdk/usr/include/dispatch'" "$VFS" || fail "the Y
 grep -qF "'$P/lib/swift/recaulk-importer/dispatch/dispatch.h'" "$VFS" || fail "the YAML does not name the toolchain's importer: $(cat "$VFS")"
 . "$REPO/lib.sh"
 recaulk_vfs_yaml "$VIEW/sdk/MacOSX10.9.sdk" "$P/lib/swift/recaulk-importer" "$T/lib.yaml" || fail "recaulk_vfs_yaml failed"
+grep -qxF "  'case-sensitive': 'true'," "$VFS" || fail "the wrapper's YAML is not case-sensitive, as Recaulk's overlay is: $(cat "$VFS")"
+grep -qxF "  'case-sensitive': 'true'," "$T/lib.yaml" || fail "lib.sh's YAML is not case-sensitive: $(cat "$T/lib.yaml")"
 cmp -s "$T/lib.yaml" "$VFS" || fail "the wrapper's YAML is not recaulk_vfs_yaml's:
 $(diff "$T/lib.yaml" "$VFS")"
 yamls() { ls -A "$CACHE" | grep -v '^sdk-view$' | wc -l | tr -d ' '; }
