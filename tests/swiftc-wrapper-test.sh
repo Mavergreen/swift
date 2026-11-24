@@ -78,6 +78,8 @@ if [ -e "\$out" ]; then
   echo "recaulk-materialize: --out \$out holds a tree made for another stamp" >&2; exit 1
 fi
 [ ! -f "$T/mat-fails" ] || { echo "recaulk-materialize: recipe x does not apply" >&2; exit 1; }
+# $T/mat-reorders: a later Recaulk format that writes stamp.json's keys in another order (schema moved to the end).
+[ ! -f "$T/mat-reorders" ] || want="\$(printf '%s' "\$want" | sed -e 's/"schema":1,//' -e 's/,"sdk"/,"schema":1,"sdk"/')"
 mkdir -p "\$out/sdk/MacOSX10.9.sdk" && echo '{}' > "\$out/overlay.json" && echo "\$want" > "\$out/stamp.json"
 EOF
 H64a=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; H64b=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
@@ -190,6 +192,19 @@ sed 's/"k-v1"/"k-v2"/' "$T/stamp-away" > "$T/tool-stamp-swift-appkit"; rm -f "$T
 grep -qF "$SV/swift-appkit.stamp" "$T/err" && grep -qw AppKit "$T/err" && grep -qF reinstall "$T/err" \
   || fail "a tool of another swift-appkit stamp was not explained, naming the stamp and AppKit: $(cat "$T/err")"
 cp "$T/stamp-away" "$T/tool-stamp-swift-appkit"
+
+echo "-- freshViewStampMismatch: a view just made whose stamp.json does not derive to the staged stamp is refused at once"
+rm -rf "$VIEW"; touch "$T/mat-reorders"; rm -f "$T/frontend-ran"; rc=0
+"$P/bin/swiftc" x.swift > "$T/out" 2> "$T/err" || rc=$?
+rm -f "$T/mat-reorders"
+[ -f "$VIEW/stamp.json" ] || fail "the fake materializer made no view at $VIEW"
+[ "$rc" = 1 ] && [ ! -f "$T/frontend-ran" ] || fail "the first compile ran over a fresh view whose stamp.json derives to the wrong stamp (rc $rc)"
+grep -qF "delete $VIEW" "$T/err" && grep -qF "$SV/swift-appkit.stamp" "$T/err" && grep -qw AppKit "$T/err" && grep -qi "fresh" "$T/err" \
+  || fail "a fresh view's mismatch was not refused with the hit's message, saying it is fresh: $(cat "$T/err")"
+rm -rf "$VIEW"; rc=0
+"$P/bin/swiftc" x.swift > "$T/out" 2> "$T/err" || rc=$?
+[ "$rc" = 0 ] && [ -f "$T/frontend-ran" ] || fail "a view made in the staged order was refused (rc $rc): $(cat "$T/err")"
+rm -rf "$VIEW"; rm -f "$T/frontend-ran"
 
 echo "-- foundationStampMismatch: a swift-foundation stamp the tool does not print is refused, naming Foundation"
 cp "$T/tool-stamp-swift-foundation" "$T/stamp-away"

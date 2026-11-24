@@ -69,15 +69,22 @@ KEY="$(printf '%s\n%s\n%s\n%s\n' "$BASE_STAMP" "$STAMP" "$SRC" "$PREFIX" | opens
 case "$KEY" in *[!0-9a-f]*|'') KEY="" ;; esac
 [ "${#KEY}" -eq 64 ] || { echo "swiftc: openssl could not hash the SDK view's key" >&2; exit 1; }
 VIEW="$CACHE/sdk-view/$KEY"
-if [ -e "$VIEW" ]; then
-  # A hit runs no tool. The view reports its stamp in stamp.json, Recaulk's stamp of the profile it was made with,
-  # which, less its release (after the format) and what follows the recipes' digest (the SDK and the files), is the
-  # --print-stamp line staged as swift-appkit.stamp. The swift-foundation stamp is in the view's key, and was
-  # checked against the tool when the view was made; swift-appkit's digest covers its base's recipes too.
+# check_view <how> -- the view's stamp.json is Recaulk's stamp of the profile it was made with, which, less its release
+# (after the format) and what follows the recipes' digest (the SDK and the files), is the --print-stamp line staged as
+# swift-appkit.stamp. Refuses (exit 1) a view whose stamp.json derives to another, naming <how> (a cached view, or a
+# fresh one): a cache hit and the view just made are held to the same stamp, so a later Recaulk format that orders
+# stamp.json otherwise is refused by the first compile, not only by every one after it. The swift-foundation stamp
+# is in the view's key, and was checked against the tool when the view was made; swift-appkit's digest covers its
+# base's recipes too.
+check_view() {
   _got="$(sed -e 's/"recaulk":"[^"]*",//' -e 's/\("recipes":"[0-9a-f]*"\).*/\1}/' "$VIEW/stamp.json" 2>/dev/null)" || _got=""
   [ "$_got" = "$STAMP" ] || {
-    echo "swiftc: the SDK view $VIEW is not the one this toolchain's $PROFILE stamp names ($SV/$PROFILE.stamp), and would break $(breaks "$PROFILE"): delete $VIEW and compile again" >&2
+    echo "swiftc: the SDK view $VIEW ($1) is not the one this toolchain's $PROFILE stamp names ($SV/$PROFILE.stamp), and would break $(breaks "$PROFILE"): delete $VIEW and compile again" >&2
     exit 1; }
+}
+if [ -e "$VIEW" ]; then
+  # A hit runs no tool.
+  check_view "a cached view"
 else
   # The tool and its data must print both stamps this toolchain was staged with, the base's first; then it builds
   # the view beside VIEW and renames it into place, so two first compiles never see half of one.
@@ -87,6 +94,7 @@ else
       exit 1; }
   done
   mat "$PROFILE" --sdk "$SRC" --out "$VIEW" >&2 || { echo "swiftc: could not make the SDK view of $SRC in $VIEW (above)" >&2; exit 1; }
+  check_view "a fresh view"
 fi
 VSDK="$VIEW/sdk/MacOSX10.9.sdk"
 [ -d "$VSDK" ] && [ -f "$VIEW/overlay.json" ] || { echo "swiftc: the SDK view $VIEW has no sdk/MacOSX10.9.sdk or overlay.json: delete $VIEW and compile again" >&2; exit 1; }
