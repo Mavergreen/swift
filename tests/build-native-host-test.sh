@@ -266,10 +266,16 @@ if awk '/^build_overlay\(\) \{/,/^}/' "$REPO/build.sh" | grep -q -e '--runtime-f
 awk '/^build_overlay\(\) \{/,/^}/' "$REPO/build.sh" | grep -q 'build-module.sh' || fail "no build_overlay calling build-module.sh in build.sh"
 # Step 5b builds the overlays in the order they import each other, Foundation's three after Dispatch: CoreFoundation,
 # CoreGraphics, then Foundation, which links 10.9's Foundation and CoreFoundation frameworks, as CoreGraphics links
-# ApplicationServices (10.9's CoreGraphics is inside it); Foundation's two Objective-C files go to its link; step 7
-# checks every one of them.
+# ApplicationServices (10.9's CoreGraphics is inside it); Foundation's two Objective-C files go to its link; then
+# AppKit, which links 10.9's AppKit framework, through the AppKit SDK view and the API notes; step 7 checks every
+# one of them.
 ORDER="$(sed -n 's/^build_overlay \([A-Za-z]*\) .*/\1/p' "$REPO/build.sh" | tr '\n' ' ')"
-[ "$ORDER" = "Darwin ObjectiveC Dispatch CoreFoundation CoreGraphics Foundation " ] || fail "step 5b builds the overlays in the order: $ORDER"
+[ "$ORDER" = "Darwin ObjectiveC Dispatch CoreFoundation CoreGraphics Foundation AppKit " ] || fail "step 5b builds the overlays in the order: $ORDER"
+OV="$(awk '/^build_overlay AppKit /,/[^\\]$/' "$REPO/build.sh")"
+for w in '--recaulk-importer "$DISPATCH_IMPORTER"' '--apinotes "$OVS/apinotes"' '--flag -Xcc --flag -ivfsoverlay --flag -Xcc --flag "$APPKIT_VFS"' \
+         '--flag -framework --flag AppKit' '$APPKIT_SOURCES'; do
+  printf '%s\n' "$OV" | grep -qF -e "$w" || fail "the AppKit overlay's build_overlay lacks $w: $OV"
+done
 OV="$(awk '/^build_overlay Foundation /,/[^\\]$/' "$REPO/build.sh")"
 for w in '--flag -framework --flag Foundation' '--flag -framework --flag CoreFoundation' 'BundleLookup.mm.o' 'DataThunks.m.o'; do
   printf '%s\n' "$OV" | grep -qe "$w" || fail "the Foundation overlay's build_overlay lacks $w: $OV"
@@ -292,7 +298,23 @@ case "$out" in *FAIL*"$T/ovs/Foundation"*) ;; *) fail "the empty source dir was 
 out="$(OVS="$T/ovs" sh -c "set -u; $FS
 echo \"\$FOUNDATION_SOURCES\"" 2>&1)" || fail "refused two sources: $out"
 [ "$(printf '%s' "$out" | tr '\n' ' ')" = "$T/ovs/Foundation/a.swift $T/ovs/Foundation/b.swift" ] || fail "Foundation's sources are [$out]"
-sed -n '/^SHIPPED_DYLIBS=/p' "$REPO/build.sh" | grep -q ' \$FOUNDATION_DYLIBS"$' || fail "step 7's SHIPPED_DYLIBS lacks \$FOUNDATION_DYLIBS"
+# AppKit's, the same way.
+AS="$(awk '/^# Every \.swift overlay-sources\.sh laid out for AppKit/,/^build_overlay AppKit /' "$REPO/build.sh" | sed '$d')"
+[ -n "$AS" ] || fail "no listing of AppKit's sources in build.sh"
+mkdir -p "$T/ovs/AppKit"
+rc=0; out="$(OVS="$T/ovs" sh -c "set -u; $AS
+echo listed" 2>&1)" || rc=$?
+[ "$rc" -ne 0 ] || fail "listed an empty $T/ovs/AppKit as AppKit's sources: $out"
+case "$out" in *FAIL*"$T/ovs/AppKit"*) ;; *) fail "the empty source dir was not named: $out" ;; esac
+: > "$T/ovs/AppKit/NSEvent.swift"; : > "$T/ovs/AppKit/AppKit_FoundationExtensions.swift"; : > "$T/ovs/AppKit/AppKit.swift"
+out="$(OVS="$T/ovs" sh -c "set -u; $AS
+echo \"\$APPKIT_SOURCES\"" 2>&1)" || fail "refused three sources: $out"
+[ "$(printf '%s' "$out" | tr '\n' ' ')" = "$T/ovs/AppKit/AppKit.swift $T/ovs/AppKit/AppKit_FoundationExtensions.swift $T/ovs/AppKit/NSEvent.swift" ] \
+  || fail "AppKit's sources are [$out], not in C collation"
+sed -n '/^SHIPPED_DYLIBS=/p' "$REPO/build.sh" | grep -q ' \$APPKIT_DYLIB' || fail "step 7's SHIPPED_DYLIBS lacks \$APPKIT_DYLIB"
+sed -n '/^APPKIT_DYLIB=/p' "$REPO/build.sh" | grep -q '/libswiftAppKit\.dylib"$' || fail "step 7's APPKIT_DYLIB is not libswiftAppKit.dylib"
+grep -q '^RUNTIME_DYLIBS=.*libswiftAppKit\.dylib' "$REPO/scripts/stage-runtime.sh" || fail "stage-runtime.sh's RUNTIME_DYLIBS lacks libswiftAppKit.dylib"
+sed -n '/^SHIPPED_DYLIBS=/p' "$REPO/build.sh" | grep -q ' \$FOUNDATION_DYLIBS[ "]' || fail "step 7's SHIPPED_DYLIBS lacks \$FOUNDATION_DYLIBS"
 for l in CoreFoundation CoreGraphics Foundation; do
   sed -n '/^FOUNDATION_DYLIBS=/p' "$REPO/build.sh" | grep -q "/libswift$l\.dylib" || fail "step 7's FOUNDATION_DYLIBS lacks libswift$l.dylib"
   grep -q "^RUNTIME_DYLIBS=.*libswift$l\.dylib" "$REPO/scripts/stage-runtime.sh" || fail "stage-runtime.sh's RUNTIME_DYLIBS lacks libswift$l.dylib"

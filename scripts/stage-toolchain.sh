@@ -5,7 +5,7 @@
 #          build: build-toolchain.sh --host $STAGE_HOST's lld, clang and clang's headers, and its compiler
 #          and helper outputs (--frontend: the swift build dir holding bin/swift-frontend and
 #          share/swift, default $SWIFT_WORK/<host's swift dir>); the stdlib, and the Darwin, ObjectiveC, Dispatch,
-#          CoreFoundation, CoreGraphics and Foundation overlays' and _Concurrency's modules and dylibs beside it (_Concurrency's with _Builtin_float's module, whose
+#          CoreFoundation, CoreGraphics, Foundation and AppKit overlays' and _Concurrency's modules and dylibs beside it (_Concurrency's with _Builtin_float's module, whose
 #          dylib ships nowhere) (--stdlib: a stdlib build's lib/swift, default build.sh's $SWIFT_WORK/stdlib-build/lib/swift, or a staged toolchain's
 #          lib/swift: CI's build job takes the cross toolchain pkg's, self-host.sh a stage's); compiler-rt's
 #          builtins (--builtins, default build-builtins.sh's archive), where that clang looks for them;
@@ -14,10 +14,15 @@
 #          RECAULK_VERSION (the ld wrapper links that archive into every program swiftc links); its
 #          include/recaulk/dispatch/dispatch.h and pthread/qos.h, with toolchain/Dispatch.modulemap and the same
 #          VERSION, in lib/swift/recaulk-importer (what the swiftc wrapper's VFS overlay shows the clang
-#          importer, instead of the SDK's Dispatch module map alone); Dispatch.apinotes, Foundation.apinotes and
-#          CoreGraphics.apinotes, overlay-sources.sh's patched copies ($SWIFT_WORK/overlays/src/apinotes, or the
+#          importer, instead of the SDK's Dispatch module map alone); Dispatch.apinotes, Foundation.apinotes,
+#          CoreGraphics.apinotes and AppKit.apinotes, overlay-sources.sh's patched copies ($SWIFT_WORK/overlays/src/apinotes, or the
 #          staged toolchain --stdlib names), in lib/swift/apinotes,
 #          the resource dir's apinotes the driver reads without a flag (skipped with the overlays under --overlays-optional);
+#          the stamps of the SDK view AppKit was compiled through, swift-foundation and swift-appkit (build.sh's
+#          $SWIFT_WORK/overlays/sdk-metadata/appkit/stamps, or the staged toolchain's lib/swift/sdk-view/stamps), each
+#          `<name> <pins.env's RECAULK_VERSION> <sha256>`, in lib/swift/sdk-view/stamps, with lib/swift/sdk-view/modules.txt
+#          beside them: one line per overlay compiled through an SDK view, `<module> <stamp>...`, the stamps it
+#          was compiled against (skipped, with the overlays, under --overlays-optional);
 #          the swiftc and ld wrappers; shipyard's SDK fetcher and the two scripts it sources; clang's
 #          clang.cfg and clang++.cfg; the CMake package MavergreenSwift (toolchain/cmake) in
 #          share/cmake/MavergreenSwift, where find_package looks under a CMAKE_PREFIX_PATH entry. STAGE_HOST x86_64 (the default) is the native toolchain,
@@ -69,19 +74,19 @@ if [ "$LAYOUT" = build ]; then DYLIBS="$STDLIB/macosx/x86_64"; else DYLIBS="$STD
 # stdlib. Each is wanted, as its overlay is; --overlays-optional stages those it finds.
 if [ "$LAYOUT" = build ]; then _an="$W/overlays/src/apinotes"; else _an="$STDLIB/apinotes"; fi
 APINOTES=""
-for _a in Dispatch Foundation CoreGraphics; do
+for _a in Dispatch Foundation CoreGraphics AppKit; do
   if [ -f "$_an/$_a.apinotes" ]; then APINOTES="$APINOTES $_an/$_a.apinotes"
   elif [ -n "$OVERLAYS_OPTIONAL" ]; then echo "stage-toolchain: no $_an/$_a.apinotes; --overlays-optional stages without" >&2
   else echo "stage-toolchain: no $_an/$_a.apinotes -- run build.sh" >&2; exit 1; fi
 done
-# The Darwin, ObjectiveC, Dispatch, CoreFoundation, CoreGraphics and Foundation overlays (step 5b of build.sh) and _Concurrency (step 5): a module and a dylib each, in the
+# The Darwin, ObjectiveC, Dispatch, CoreFoundation, CoreGraphics, Foundation and AppKit overlays (step 5b of build.sh) and _Concurrency (step 5): a module and a dylib each, in the
 # same two places, and _Concurrency's _Builtin_float module beside it, with no dylib (it re-exports symbols
 # libswiftDarwin defines, so nothing links it). Each is wanted whole. --overlays-optional stages those it finds
 # and skips the rest: self-host.sh's pre toolchain, whose stdlib (a seed's from before the overlays, 6.4.1-mavericks.8
 # say) only makes the stage's compiler run, since build.sh compiles the overlays against the stdlib it builds. A
 # toolchain that ships or is compared never passes it.
 MODULES=""; LIBS_STAGED=""
-for o in Darwin ObjectiveC Dispatch CoreFoundation CoreGraphics Foundation _Concurrency _Builtin_float; do
+for o in Darwin ObjectiveC Dispatch CoreFoundation CoreGraphics Foundation AppKit _Concurrency _Builtin_float; do
   case "$o" in
     _Builtin_float) lib="" ;;
     _Concurrency) lib="libswift_Concurrency.dylib" ;;
@@ -95,6 +100,30 @@ for o in Darwin ObjectiveC Dispatch CoreFoundation CoreGraphics Foundation _Conc
     echo "stage-toolchain: $STDLIB has no $o.swiftmodule${lib:+ and $lib} -- run build.sh" >&2; exit 1
   fi
 done
+# spec: "The overlays" -- what a client's view must match: the stamps of the view AppKit was compiled through, which
+#       holds the Foundation view's too (build.sh's step 5b), each naming the Recaulk release whose declarations
+#       it shows, which is the one this toolchain carries. And which stamps each overlay was compiled against:
+#       step 5b compiles CoreFoundation, CoreGraphics and Foundation through the swift-foundation view, and AppKit
+#       through the swift-appkit view layered on it; the others through none. Under --overlays-optional a stdlib
+#       without both stamps stages no lib/swift/sdk-view.
+SDK_VIEW_MODULES="AppKit swift-foundation swift-appkit
+CoreFoundation swift-foundation
+CoreGraphics swift-foundation
+Foundation swift-foundation"
+if [ "$LAYOUT" = build ]; then _sv="$W/overlays/sdk-metadata/appkit/stamps"; else _sv="$STDLIB/sdk-view/stamps"; fi
+STAMPS=""; _sv_miss=""
+for _s in swift-foundation swift-appkit; do
+  if [ ! -f "$_sv/$_s" ]; then
+    if [ -n "$OVERLAYS_OPTIONAL" ]; then echo "stage-toolchain: no $_sv/$_s; --overlays-optional stages no lib/swift/sdk-view" >&2; _sv_miss=1; continue; fi
+    echo "stage-toolchain: no $_sv/$_s -- run build.sh" >&2; exit 1
+  fi
+  if [ "$(wc -l < "$_sv/$_s" | tr -d ' ')" != 1 ] \
+     || ! awk -v n="$_s" -v v="$RECAULK_VERSION" 'NF == 3 && $1 == n && $2 == v && length($3) == 64 && $3 !~ /[^0-9a-f]/ { ok = 1 } END { exit !ok }' "$_sv/$_s"; then
+    echo "stage-toolchain: $_sv/$_s is not '$_s $RECAULK_VERSION <sha256>': $(cat "$_sv/$_s")" >&2; exit 1
+  fi
+  STAMPS="$STAMPS $_sv/$_s"
+done
+[ -z "$_sv_miss" ] || STAMPS=""
 
 # spec: INGREDIENTS.md "Recaulk in every program" -- the toolchain carries the Recaulk release pins.env
 #       names, the one the runtime's subsets come from, so both toolchains link the same bytes into every
@@ -149,6 +178,14 @@ recaulk_importer_layout "$RECAULK" "$HERE/toolchain/Dispatch.modulemap" "$RK_V" 
   || { echo "stage-toolchain: could not lay out $P/lib/swift/recaulk-importer" >&2; exit 1; }
 # shellcheck disable=SC2086  # space-free paths: lib.sh refuses a build root with whitespace
 if [ -n "$APINOTES" ]; then mkdir -p "$P/lib/swift/apinotes" && cp $APINOTES "$P/lib/swift/apinotes/"; fi
+if [ -n "$STAMPS" ]; then
+  mkdir -p "$P/lib/swift/sdk-view/stamps"
+  # shellcheck disable=SC2086  # space-free paths: lib.sh refuses a build root with whitespace
+  cp $STAMPS "$P/lib/swift/sdk-view/stamps/"
+  printf '%s\n' "$SDK_VIEW_MODULES" | while read -r _m _st; do
+    case " $MODULES " in *" $_m "*) printf '%s %s\n' "$_m" "$_st" ;; esac
+  done > "$P/lib/swift/sdk-view/modules.txt"
+fi
 cp "$SB/share/swift/compatibility-symbols" "$P/share/swift/"
 for f in "$SB"/share/swift/diagnostics/*.db "$SB"/share/swift/diagnostics/*.strings \
          "$SB"/share/swift/diagnostics/*.yaml; do

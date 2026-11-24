@@ -30,6 +30,13 @@ for m in CoreFoundation CoreGraphics Foundation; do
   printf '%s\n' "$BO" | grep -q '"\$FOUNDATION_VFS"' || fail "build_overlay $m does not name FOUNDATION_VFS"
   printf '%s\n' "$BO" | grep -q 'APPKIT_VFS' && fail "build_overlay $m names APPKIT_VFS"
 done
+echo "-- AppKit compiles against the AppKit view, never the Foundation one, and is the only overlay that does"
+BO="$(awk '$1 == "build_overlay" && $2 == "AppKit" { on = 1 } on { print } on && !/\\$/ { on = 0 }' "$REPO/build.sh")"
+[ -n "$BO" ] || fail "build.sh has no build_overlay AppKit"
+printf '%s\n' "$BO" | grep -q '"\$APPKIT_VFS"' || fail "build_overlay AppKit does not name APPKIT_VFS"
+printf '%s\n' "$BO" | grep -q 'FOUNDATION_VFS' && fail "build_overlay AppKit names FOUNDATION_VFS"
+[ "$(awk '$1 == "build_overlay" { m = $2; on = 1 } on && /APPKIT_VFS/ { print m } on && !/\\$/ { on = 0 }' "$REPO/build.sh" | sort -u)" = AppKit ] \
+  || fail "an overlay other than AppKit names APPKIT_VFS"
 echo "-- build.sh's failure to read the profile names the file and what is wrong with it, not only a missing profile"
 FL="$(grep -A1 'recaulk_sdk_metadata_profile "' "$REPO/build.sh" | grep 'FAIL:' || :)"
 [ -n "$FL" ] || fail "build.sh has no FAIL after reading the profile"

@@ -3,10 +3,10 @@
 # build.sh — from-source build of the Swift runtime (libswiftCore + libswiftSwiftOnoneSupport) for
 # OS X 10.9 / x86_64, staged as the runtime .pkg's payload, and beside it, in the stdlib build's tree,
 # libswift_Concurrency (the runtime pkg's third dylib, with its _Builtin_float module) and the
-# Darwin, ObjectiveC, Dispatch, CoreFoundation, CoreGraphics and Foundation overlays (libswiftDarwin,
-# libswiftObjectiveC, libswiftDispatch, libswiftCoreFoundation, libswiftCoreGraphics, libswiftFoundation and their
-# modules: swift-6.2's Platform and swift-5.4's other overlay sources, pinned tarballs, compiled
-# against the 10.9 SDK by scripts/build-module.sh with the stdlib's flags). No Apple prebuilt runtime bytes ship.
+# Darwin, ObjectiveC, Dispatch, CoreFoundation, CoreGraphics, Foundation and AppKit overlays (libswiftDarwin,
+# libswiftObjectiveC, libswiftDispatch, libswiftCoreFoundation, libswiftCoreGraphics, libswiftFoundation,
+# libswiftAppKit and their modules: swift-6.2's Platform, swift-5.2.5's AppKit and swift-5.4's other overlay
+# sources, pinned tarballs, compiled against the 10.9 SDK by scripts/build-module.sh with the stdlib's flags). No Apple prebuilt runtime bytes ship.
 #
 # One recipe, two modes (MAVERICKS_MODE, else shipyard's mavericks_mode.sh), the same bytes from both.
 # The host Swift compiler and clang are a Mavergreen toolchain's, run bare through a shim dir, with the
@@ -353,7 +353,7 @@ if [ -n "$PY" ]; then echo "    gyb runs $PY: $("$PY" --version 2>&1 || :)"; els
 echo "==> 5. build libswiftCore (+ SwiftOnoneSupport, and _Concurrency)"
 ninja -C "$ROOT/stdlib-build" swiftCore-macosx-$ARCH swiftSwiftOnoneSupport-macosx-$ARCH swift_Concurrency-macosx-$ARCH
 
-echo "==> 5b. the Darwin, ObjectiveC, Dispatch, CoreFoundation, CoreGraphics and Foundation overlays, beside libswiftCore (against the 10.9 SDK)"
+echo "==> 5b. the Darwin, ObjectiveC, Dispatch, CoreFoundation, CoreGraphics, Foundation and AppKit overlays, beside libswiftCore (against the 10.9 SDK)"
 # spec: "The overlays" -- written into the stdlib build's tree beside Core (lib/swift/macosx/<M>.swiftmodule,
 #       macosx/x86_64/lib<swiftM>.dylib), so every later stage reads one tree. Compiled by the host
 #       compiler that built Core, against the stdlib just built (its Swift module and libswiftCore) and the
@@ -512,6 +512,19 @@ build_overlay Foundation swiftFoundation --I "$OVS/CoreFoundation/shims" --I "$O
   --flag -Xllvm --flag -sil-inline-generics --flag -Xllvm --flag -sil-partial-specialization \
   --flag -framework --flag Foundation --flag -framework --flag CoreFoundation \
   --link "$ROOT/overlays/obj/DataThunks.m.o" --link "$ROOT/overlays/obj/BundleLookup.mm.o" -- $FOUNDATION_SOURCES
+# spec: "The overlays" -- AppKit, after Foundation, which it imports: 5.2.5's sources, through the AppKit view (the
+#       one view that declares AppKit's typed option sets, enums and strings, and the one a client reads) with
+#       Dispatch's importer and the API notes (AppKit.apinotes beside the others), linking 10.9's AppKit framework,
+#       as 5.2.5's CMake names it (FRAMEWORK_DEPENDS). Not linked: 5.2.5's magic-symbols-for-install-name.c, which
+#       only names the OS's own earlier install names of the library. Its sources are listed as Foundation's are.
+# Every .swift overlay-sources.sh laid out for AppKit, in C collation, as Foundation's above.
+APPKIT_SOURCES="$(cd "$OVS/AppKit" && printf '%s\n' ./*.swift | LC_ALL=C sort | sed "s|^\./|$OVS/AppKit/|")" \
+  || { echo "FAIL: could not list $OVS/AppKit's sources"; exit 1; }
+[ -f "${APPKIT_SOURCES%%
+*}" ] || { echo "FAIL: $OVS/AppKit holds no .swift sources -- overlay-sources.sh laid out none"; exit 1; }
+# shellcheck disable=SC2086  # the laid-out AppKit sources, space-free names (overlay-sources.sh's)
+build_overlay AppKit swiftAppKit --recaulk-importer "$DISPATCH_IMPORTER" --apinotes "$OVS/apinotes" \
+  --flag -Xcc --flag -ivfsoverlay --flag -Xcc --flag "$APPKIT_VFS" --flag -framework --flag AppKit -- $APPKIT_SOURCES
 
 # spec: "Upstream tests" -- upstream's own Darwin, ObjectiveC and Concurrency tests run on the 10.9 gate; most import
 #       StdlibUnittest: it, and the three modules it imports, are built here with build-module.sh, as their
@@ -617,13 +630,14 @@ PYTHON="${PY:-python3}" sh "$HERE/scripts/stage-selftest-support.sh" "$ROOT/stdl
   || { echo "FAIL: could not stage the self-test's support in $SELFTEST_SUPPORT_OUT"; exit 1; }
 
 echo "==> 7. self pre-flight (must show minOS 10.9 and NO os_unfair_lock)"
-# Every dylib that ships: the staged runtime's two, and the overlays (Foundation's three among them) and libswift_Concurrency, read from the
+# Every dylib that ships: the staged runtime's two, and the overlays (Foundation's three and AppKit among them) and libswift_Concurrency, read from the
 # stdlib build's tree where steps 5 and 5b wrote them (space-free paths: lib.sh refuses a root with whitespace).
 DARWIN="$RES/macosx/$ARCH/libswiftDarwin.dylib"
 CONCURRENCY="$RES/macosx/$ARCH/libswift_Concurrency.dylib"
 DISPATCH="$RES/macosx/$ARCH/libswiftDispatch.dylib"
 FOUNDATION_DYLIBS="$RES/macosx/$ARCH/libswiftCoreFoundation.dylib $RES/macosx/$ARCH/libswiftCoreGraphics.dylib $RES/macosx/$ARCH/libswiftFoundation.dylib"
-SHIPPED_DYLIBS="$CORE $(dirname "$CORE")/libswiftSwiftOnoneSupport.dylib $DARWIN $RES/macosx/$ARCH/libswiftObjectiveC.dylib $DISPATCH $CONCURRENCY $FOUNDATION_DYLIBS"
+APPKIT_DYLIB="$RES/macosx/$ARCH/libswiftAppKit.dylib"
+SHIPPED_DYLIBS="$CORE $(dirname "$CORE")/libswiftSwiftOnoneSupport.dylib $DARWIN $RES/macosx/$ARCH/libswiftObjectiveC.dylib $DISPATCH $CONCURRENCY $FOUNDATION_DYLIBS $APPKIT_DYLIB"
 for lib in $SHIPPED_DYLIBS; do [ -f "$lib" ] || { echo "FAIL: no $lib to check"; exit 1; }; done
 # platform: dyld_info reads an x86_64 Mach-O natively on an arm64 host. `arch -x86_64 dyld_info`
 #           needs Rosetta AND an x86_64 slice in dyld_info, and Command Line Tools 27 ships it arm64-only.
@@ -682,10 +696,10 @@ recaulk_shadows_hidden() {
 }
 # shellcheck disable=SC2086  # space-free pairs
 recaulk_shadows_hidden "$DISPATCH" $RECAULK_DISPATCH_SHADOWS
-# spec: INGREDIENTS.md "Recaulk" -- the dylibs that link no Recaulk subset (libswiftSwiftOnoneSupport, libswiftObjectiveC
-#       and Foundation's three: every API they call is 10.9's, as the import check below holds them to) carry none
-#       of Recaulk's code: no ___recaulk_ symbol at all, defined or called.
-for lib in "$(dirname "$CORE")/libswiftSwiftOnoneSupport.dylib" "$RES/macosx/$ARCH/libswiftObjectiveC.dylib" $FOUNDATION_DYLIBS; do
+# spec: INGREDIENTS.md "Recaulk" -- the dylibs that link no Recaulk subset (libswiftSwiftOnoneSupport, libswiftObjectiveC,
+#       Foundation's three and AppKit: every API they call is 10.9's, as the import check below holds them to) carry
+#       none of Recaulk's code: no ___recaulk_ symbol at all, defined or called.
+for lib in "$(dirname "$CORE")/libswiftSwiftOnoneSupport.dylib" "$RES/macosx/$ARCH/libswiftObjectiveC.dylib" $FOUNDATION_DYLIBS $APPKIT_DYLIB; do
   _rn="$("${NM:-nm}" "$lib")" || { echo "FAIL: could not read $lib's symbols"; exit 1; }
   [ -n "$_rn" ] || { echo "FAIL: read no symbols from $lib"; exit 1; }
   if printf '%s\n' "$_rn" | grep -q ' ___recaulk_'; then
@@ -695,7 +709,7 @@ done
 # spec: INGREDIENTS.md "Recaulk" -- APSL 2.0 section 2.3 wants the "source is available" notice in the code
 #       itself and in the documentation. Recaulk embeds it in each Apple-derived member and lists it in
 #       share/recaulk/notices.tsv: every dylib that links a Recaulk subset (libswiftCore, libswiftDarwin,
-#       libswift_Concurrency and libswiftDispatch; the other five link none) must still carry the notice of each
+#       libswift_Concurrency and libswiftDispatch; the other six link none) must still carry the notice of each
 #       APSL member it links after our link (dead-stripping, -S, the unexported list), and NOTICE must carry it too
 #       (lib.sh's recaulk_notices).
 #       The tsv lists only APSL members, so a linked MacPorts mp-* member without a row passes only when
