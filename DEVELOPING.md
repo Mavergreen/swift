@@ -100,7 +100,9 @@ SWIFTC=/usr/local/mavergreen/bin/swiftc SWIFT_RUNTIME_PREFIX="$R" SELFTEST_SUPPO
 `make-selftest.sh` there compiles every `tests/*.swift` with the installed toolchain, so that toolchain
 must have compiler patch 0003 (INGREDIENTS.md): an earlier release refuses `typed_throws_test.swift`,
 `parameter_packs_test.swift` and `stdlib_availability_test.swift`. Before such a release is installed, name `self-host.sh`'s stage-2
-toolchain as `SWIFTC` instead (it prints the command).
+toolchain as `SWIFTC` instead (it prints the command). The tests marked `// selftest: needs the SDK view`, and
+the upstream layers whose lists are so marked (`appkit.list`), are left out there, each saying so, unless
+`SDK_VIEW` names the view (`$S/work/overlays/sdk-metadata/appkit/overlay.json`): the installed swiftc applies none.
 
 From nothing to a gated runtime takes about 35 minutes on a 6-core Mac Pro. `build-llvm.sh` is the long
 one-time step; each later runtime build takes about 5 minutes. The first runs also fetch the two SDKs and

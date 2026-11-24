@@ -7,7 +7,10 @@
 #   only -parse-as-library (any other flag fails the bundle); a leading `// selftest: also -swift-version 6`
 #   line builds the test again, those flags last, into <name>-swift6 and <name>-swift6-Onone (any other
 #   flags on that line fail the bundle); a test whose first line is
-#   `// selftest: skip: <reason>` is not built, in any mode, and the reason is printed. With
+#   `// selftest: skip: <reason>` is not built, in any mode, and the reason is printed. A test whose leading
+#   comment lines hold `// selftest: needs the SDK view` (lib.sh's selftest_corpus_without_view) is left out
+#   without SDK_VIEW, one `skipped: <name> (needs the SDK view, ...)` line apiece, and with SDK_VIEW built
+#   through it (-Xcc -ivfsoverlay -Xcc <view> after its own flags), the other tests still without it. With
 #   SWIFT_RUNTIME_PREFIX set too, each
 #   compile must also ask for header padding, and each binary's installed-runtime rpath must be replaced
 #   by the prefix's; a replacement that fails must fail the bundle, and a prefix that is relative or holds
@@ -51,7 +54,7 @@ printf '#!/bin/sh\necho "llvm $*" >> "%s/int-calls"\n' "$T" > "$T/c22/bin/llvm-i
 printf '#!/bin/sh\necho "named $*" >> "%s/int-calls"\n' "$T" > "$T/named-int"
 chmod +x "$T/fake-swiftc" "$T/bin/install_name_tool" "$T/c22/bin/llvm-install-name-tool" "$T/named-int"
 # Unless a case says otherwise, no clang22 (the box has one installed, at the default prefix).
-CLANG22_PREFIX="$T/no-clang22"; export CLANG22_PREFIX; unset INSTALL_NAME_TOOL
+CLANG22_PREFIX="$T/no-clang22"; export CLANG22_PREFIX; unset INSTALL_NAME_TOOL SDK_VIEW
 B="$T/dist/swift-runtime-selftest/bin"
 # The corpus.
 mkdir -p "$T/src"; cp "$REPO"/tests/*.swift "$T/src/"
@@ -64,14 +67,16 @@ SELFTEST_SRC="$T/src"; export SELFTEST_SRC
 flags_of() { sed -n '/^\/\//!q; s/^\/\/ swiftc: //p' "$1"; }
 also_of() { sed -n '/^\/\//!q; s/^\/\/ selftest: also //p' "$1"; }
 skipped() { sed -n 1p "$1" | grep -q '^// selftest: skip: '; }
+needs_view() { sed -n '/^\/\//!q; p' "$1" | grep -qx '// selftest: needs the SDK view'; }
+VIEWLINE='(needs the SDK view, which SWIFTC= mode is given only by SDK_VIEW)'
 
 echo "-- SWIFTC alone: exactly -O|-Onone <file> -o <out>, no rpath rewrite"
 tarball="$(unset SWIFT_RUNTIME_PREFIX; PATH="$T/bin:$PATH" SWIFTC="$T/fake-swiftc" DIST="$T/dist" sh "$REPO/make-selftest.sh" | tail -1)"
 [ -f "$tarball" ] || fail "no tarball (got '$tarball')"
 for src in "$T/src"/*.swift; do
   n="$(basename "$src" .swift)"; f="$(flags_of "$src")"
-  if skipped "$src"; then
-    if grep -q -- " $src " "$T/calls"; then fail "built $n, whose first line skips it: $(grep -- " $src " "$T/calls")"; fi
+  if skipped "$src" || needs_view "$src"; then
+    if grep -q -- "/$n.swift " "$T/calls"; then fail "built $n, which it leaves out: $(grep -- "/$n.swift " "$T/calls")"; fi
     continue
   fi
   grep -qx -- "-O $src -o $B/$n${f:+ $f}" "$T/calls" || fail "no exact -O call for $n: $(cat "$T/calls")"
@@ -80,6 +85,7 @@ done
 grep -qx -- "-O $T/src/zz_flags_test.swift -o $B/zz_flags_test -parse-as-library" "$T/calls" || fail "the // swiftc: line's flag was not passed"
 for src in "$T/src"/*.swift; do
   n="$(basename "$src" .swift)"; a="$(also_of "$src")"
+  ! needs_view "$src" || continue
   if [ -z "$a" ]; then
     ! grep -q -- "$B/$n-swift6" "$T/calls" || fail "built $n-swift6 without the marker"
     continue
@@ -95,9 +101,28 @@ printf '%s\n' "$tarball_err" | grep -qxF 'skipped: zz_skip_test (waits for a fix
 if tar -tzf "$tarball" | grep -q 'bin/zz_skip_test'; then fail "the bundle has the skipped test"; fi
 [ ! -f "$T/int-calls" ] || fail "rewrote an rpath without SWIFT_RUNTIME_PREFIX: $(cat "$T/int-calls")"
 tar -tzf "$tarball" | grep -q 'swift-runtime-selftest/run-selftest.sh' || fail "bundle lacks run-selftest.sh"
-for n in objc_interop_test darwin_overlay_test objc_overlay_test; do
+for n in objc_interop_test darwin_overlay_test; do
   tar -tzf "$tarball" | grep -q "bin/$n\$" || fail "bundle lacks $n"
 done
+for n in appkit_overlay_test foundation_overlay_test objc_overlay_test; do
+  if tar -tzf "$tarball" | grep -q "bin/$n\$"; then fail "the bundle has $n, which needs the SDK view, without one"; fi
+  printf '%s\n' "$tarball_err" | grep -qxF "skipped: $n $VIEWLINE" || fail "did not say it left out $n: $tarball_err"
+done
+
+echo "-- SWIFTC with SDK_VIEW: the tests that need the view are built through it, the others as before"
+rm -f "$T/calls"
+( unset SWIFT_RUNTIME_PREFIX; PATH="$T/bin:$PATH" SWIFTC="$T/fake-swiftc" SDK_VIEW="$T/view.json" DIST="$T/dist" sh "$REPO/make-selftest.sh" ) > "$T/out" 2>&1 \
+  || fail "SWIFTC= mode with SDK_VIEW failed: $(cat "$T/out")"
+VF="-Xcc -ivfsoverlay -Xcc $T/view.json"
+for src in "$T/src"/*.swift; do
+  n="$(basename "$src" .swift)"; f="$(flags_of "$src")"; a="$(also_of "$src")"
+  ! skipped "$src" || continue
+  v=""; ! needs_view "$src" || v=" $VF"
+  grep -qx -- "-O $src -o $B/$n${f:+ $f}$v" "$T/calls" || fail "no -O call for $n${v:+ through the view}: $(cat "$T/calls")"
+  grep -qx -- "-Onone $src -o $B/$n-Onone${f:+ $f}$v" "$T/calls" || fail "no -Onone call for $n${v:+ through the view}"
+  [ -z "$a" ] || grep -qx -- "-O $src -o $B/$n-swift6${f:+ $f}$v $a" "$T/calls" || fail "no -O Swift 6 call for $n${v:+ through the view}"
+done
+if grep -q -- "needs the SDK view" "$T/out"; then fail "SWIFTC= mode with SDK_VIEW still left a test out: $(cat "$T/out")"; fi
 
 echo "-- SWIFTC with SWIFT_RUNTIME_PREFIX: header padding, then the prefix's rpath replaces the installed one"
 rm -f "$T/calls"
@@ -107,6 +132,7 @@ PATH="$T/bin:$PATH" SWIFTC="$T/fake-swiftc" SWIFT_RUNTIME_PREFIX="$P" DIST="$T/d
 for src in "$T/src"/*.swift; do
   n="$(basename "$src" .swift)"; f="$(flags_of "$src")"
   ! skipped "$src" || continue
+  ! needs_view "$src" || continue
   for o in O Onone; do
     out="$B/$n"; [ "$o" = O ] || out="$B/$n-Onone"
     grep -qx -- "-$o -Xlinker -headerpad_max_install_names $src -o $out${f:+ $f}" "$T/calls" || fail "no padded -$o call for $n: $(cat "$T/calls")"

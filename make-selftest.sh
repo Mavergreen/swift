@@ -13,9 +13,12 @@
 #          A test whose first line is `// selftest: skip: <reason>` is built
 #          in neither mode, saying why (none is so marked today). A leading comment line
 #          `// selftest: needs the SDK view` marks a test that compiles only against the AppKit view (SDK_VIEW
-#          below), the Foundation overlays' view with AppKit's facts layered on it; it is built like any other
-#          here, and tests/toolchain-smoke-test.sh leaves it out of the corpus it builds while the toolchain's own
-#          swiftc does not apply that view.
+#          below), the Foundation overlays' view with AppKit's facts layered on it. The default mode builds it like
+#          any other. SWIFTC= mode, whose compiler applies no view of its own, builds it only with SDK_VIEW set,
+#          through it (-Xcc -ivfsoverlay -Xcc <view>, after its own flags), and otherwise leaves it out, saying
+#          `skipped: <name> (needs the SDK view, which SWIFTC= mode is given only by SDK_VIEW)`; so does
+#          tests/toolchain-smoke-test.sh, from the corpus it builds, while the toolchain's own swiftc does not
+#          apply that view.
 #          Two compilers:
 #            default          the swift.org toolchain build.sh expanded, for x86_64-apple-macosx10.9,
 #                             -no-stdlib-rpath and one rpath, $SWIFT_RUNTIME_PREFIX/lib/swift
@@ -32,7 +35,8 @@
 #                             which the swift.org compiler refuses (typed_throws_test,
 #                             parameter_packs_test, stdlib_availability_test); so, with SELFTEST_SUPPORT,
 #                             are upstream's concurrency tests, saying so: their async code for 10.9
-#                             needs patch 0003 too. SWIFTC= mode builds every test. RECAULK_IMPORTER=<dir>
+#                             needs patch 0003 too. SWIFTC= mode builds every test but those that need the
+#                             SDK view, without SDK_VIEW (above). RECAULK_IMPORTER=<dir>
 #                             (a toolchain's lib/swift/recaulk-importer) and APINOTES=<dir> (its
 #                             lib/swift/apinotes) give this compiler's importer what the toolchain's swiftc
 #                             gives it, as build-module.sh's options of those names do: the VFS overlay of
@@ -69,7 +73,7 @@
 #          bin/lib<dir>.dylib, which they find by @loader_path/.
 #          (run-selftest.sh runs no bin/*.dylib). The clang is CLANG22_PREFIX's bin/clang; unset, SWIFTC= mode's is
 #          /usr/local/mavergreen/clang22's, the default mode's fetch-clang22.sh's. The default mode's clang reads its
-#          SDK (-isysroot) through SDK_VIEW, as its swiftc does. SWIFTC= mode gives these compiles, and a view-needing upstream layer's (below),
+#          SDK (-isysroot) through SDK_VIEW, as its swiftc does. SWIFTC= mode gives these compiles, and those of the tests that need the view (above and below),
 #          SDK_VIEW when it is set: the library's swiftc, and the clang, which then reads $SDKROOT, else the SDK
 #          fetch_sdk.sh gives with MAVERICKS_SDK_SETTINGS_JSON=1 (the toolchain's swiftc's), through it. In either
 #          mode the objcxx and objcxx-modules compiles (clang's, not the library's swiftc's) read OBJCXX_SDK_VIEW in
@@ -272,7 +276,15 @@ fi
 
 NAME=swift-runtime-selftest
 B="$DIST/$NAME"; rm -rf "$B"; mkdir -p "$B/bin"
-for src in "${SELFTEST_SRC:-$REPO/tests}"/*.swift; do
+# The tests marked `// selftest: needs the SDK view` (lib.sh's selftest_corpus_without_view names them) import what
+# only the AppKit view declares as the overlays were built. SWIFTC= mode's compiler applies no view of its own:
+# without SDK_VIEW it leaves them out, saying so; with it, it builds them through it (see the usage).
+CORPUS="${SELFTEST_SRC:-$REPO/tests}"; VIEW_TESTS=""
+if [ -n "${SWIFTC:-}" ]; then
+  CVD="$(mktemp -d "${TMPDIR:-/tmp}/make-selftest-corpus.XXXXXX")"; trap 'rm -rf "$CVD"' EXIT
+  VIEW_TESTS="$(selftest_corpus_without_view "$CORPUS" "$CVD")" || { echo "make-selftest: could not read the corpus' markers" >&2; exit 1; }
+fi
+for src in "$CORPUS"/*.swift; do
   [ -f "$src" ] || continue
   n="$(basename "$src" .swift)"
   first="$(sed -n 1p "$src")"
@@ -290,6 +302,11 @@ for src in "${SELFTEST_SRC:-$REPO/tests}"/*.swift; do
       *) echo "make-selftest: $n's // swiftc: line asks for $w; only -parse-as-library is allowed (see the usage)" >&2; exit 1 ;;
     esac
   done
+  case " $VIEW_TESTS " in
+    *" $n.swift "*)
+      [ -n "${SDK_VIEW:-}" ] || { echo "skipped: $n (needs the SDK view, which SWIFTC= mode is given only by SDK_VIEW)" >&2; continue; }
+      set -- "$@" -Xcc -ivfsoverlay -Xcc "$SDK_VIEW" ;;
+  esac
   also="$(sed -n '/^\/\//!q; s/^\/\/ selftest: also //p' "$src")"
   case "$also" in
     ""|"-swift-version 6") ;;
@@ -311,7 +328,7 @@ for d in "${SELFTEST_SRC:-$REPO/tests}"/objc/*/; do
   fi
   [ -x "$OBJC_CLANG" ] || { echo "make-selftest: no clang22 at $OBJC_CLANG to build the Objective-C callers (CLANG22_PREFIX)" >&2; exit 1; }
   if [ -z "${OBJD:-}" ]; then
-    OBJD="$(mktemp -d "${TMPDIR:-/tmp}/make-selftest-objc.XXXXXX")"; trap 'rm -rf "$OBJD" ${VFSD:+"$VFSD"}' EXIT
+    OBJD="$(mktemp -d "${TMPDIR:-/tmp}/make-selftest-objc.XXXXXX")"; trap 'rm -rf "$OBJD" ${VFSD:+"$VFSD"} ${CVD:+"$CVD"}' EXIT
   fi
   n="$(basename "$d")"
   for v in mrc arc mrc-modules arc-modules objcxx objcxx-modules; do
