@@ -87,6 +87,29 @@ foreach(_mgs_rule COMPILE_OBJECT CREATE_SHARED_LIBRARY CREATE_SHARED_MODULE CREA
            CMAKE_Swift_${_mgs_rule} "${CMAKE_Swift_${_mgs_rule}}")
   endif()
 endforeach()
+# spec: "The overlays" -- a generated header is written as swiftc's SDK view shows the SDK (a [String] is
+#       NSArray<NSString *>, which 10.9's own NSArray refuses), so whatever includes it reads the SDK through the
+#       same view: the one the wrapper applies to this SDK, as its own -### names it (its -sdk, the view's
+#       sdk/MacOSX10.9.sdk), never derived here. Each C, Objective-C, C++ and Objective-C++ compile then reads
+#       that view's SDK and overlay.json, after its other flags, so they win over the sysroot's.
+set(_mgs_probe "${CMAKE_BINARY_DIR}${CMAKE_FILES_DIRECTORY}/MavergreenSwift/sdk-view.swift")
+file(WRITE "${_mgs_probe}" "")
+# "-###" is quoted: unquoted, CMake reads its # as a comment and swiftc compiles stdin.
+execute_process(COMMAND "${CMAKE_COMMAND}" -E env "SDKROOT=${MavergreenSwift_SDK}" "${_mgs_swiftc}" "-###" -typecheck "${_mgs_probe}"
+                OUTPUT_VARIABLE _mgs_out ERROR_VARIABLE _mgs_err RESULT_VARIABLE _mgs_rc)
+if(NOT _mgs_rc EQUAL 0 OR NOT _mgs_out MATCHES " -sdk \"?([^\" ]+)/sdk/MacOSX10\\.9\\.sdk\"? ")
+  message(FATAL_ERROR "MavergreenSwift: ${_mgs_swiftc} names no SDK view of ${MavergreenSwift_SDK}: ${_mgs_err}")
+endif()
+set(MavergreenSwift_SDK_VIEW "${CMAKE_MATCH_1}")
+if(NOT EXISTS "${MavergreenSwift_SDK_VIEW}/overlay.json")
+  message(FATAL_ERROR "MavergreenSwift: the SDK view ${MavergreenSwift_SDK_VIEW} has no overlay.json")
+endif()
+foreach(_mgs_lang C OBJC CXX OBJCXX)
+  if(DEFINED CMAKE_${_mgs_lang}_COMPILE_OBJECT)
+    string(REPLACE "<FLAGS>" "<FLAGS> -isysroot \"${MavergreenSwift_SDK_VIEW}/sdk/MacOSX10.9.sdk\" -ivfsoverlay \"${MavergreenSwift_SDK_VIEW}/overlay.json\""
+           CMAKE_${_mgs_lang}_COMPILE_OBJECT "${CMAKE_${_mgs_lang}_COMPILE_OBJECT}")
+  endif()
+endforeach()
 # platform: this toolchain's swiftc is the legacy driver, which ignores -incremental (CMake's default mode)
 #           with a warning on every compile; single-file mode passes neither -incremental nor -wmo.
 if(NOT DEFINED CMAKE_Swift_COMPILATION_MODE)

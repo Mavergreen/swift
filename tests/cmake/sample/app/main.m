@@ -8,6 +8,8 @@ int main(void) {
     printf("%s\n", [[g greeting] UTF8String]);
     printf("%s %ld\n", [[g shout] UTF8String], (long)[g bridgeValue]);
     printf("mood %ld\n", (long)GRMoodCalm);
+    NSArray<NSString *> *names = [g names];
+    (void)names;
     [g release];
   }
   return 0;

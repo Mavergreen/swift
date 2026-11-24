@@ -21,15 +21,13 @@
 #   The toolchain: SWIFT_TOOLCHAIN_PREFIX, else the staged cross toolchain (STAGE_HOST=arm64
 #   scripts/stage-toolchain.sh), else the installed swift-toolchain (x86_64) or swift-toolchain-cross
 #   (arm64). The package: MavergreenSwift_DIR, else this checkout's toolchain/cmake, given the toolchain
-#   by MavergreenSwift_PREFIX. The toolchain's swiftc applies the SDK view the Foundation overlay was built
-#   with, and since the generated header is written as that view shows the SDK, clang reads the SDK through
-#   it too (CMAKE_OSX_SYSROOT the plain SDK it was made from, CMAKE_OBJC_FLAGS its overlay.json): SDK_VIEW, a
-#   directory recaulk-materialize made, else the view the toolchain's swiftc names as its own (its -sdk, in
-#   its -### output); SDK_VIEW set empty, or a swiftc that names none, hands clang no view. SKIPs (77) when there is no such
+#   by MavergreenSwift_PREFIX. The toolchain's swiftc applies its SDK view, and the generated header is written as
+#   that view shows the SDK (Greeter's names() is NSArray<NSString *> there, which 10.9's own NSArray refuses),
+#   so the package hands its includers' clang the same view; the test hands clang none of its own. SKIPs (77) when there is no such
 #   toolchain or it has no Foundation overlay (after the version cases), or no shipyard-cmake, ninja or
 #   clang22.
 #   SWIFT_RUNTIME_PREFIX names a runtime to run them on (DYLD_LIBRARY_PATH) other than the installed one.
-#   Env: MAVERICKS_BUILD_ROOT, SWIFT_TOOLCHAIN_PREFIX, MavergreenSwift_DIR, SDK_VIEW, SDKROOT,
+#   Env: MAVERICKS_BUILD_ROOT, SWIFT_TOOLCHAIN_PREFIX, MavergreenSwift_DIR, SDKROOT,
 #   SWIFT_RUNTIME_PREFIX, FAMILY_TOOLCHAIN, CLANG22_PREFIX, OTOOL.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -85,21 +83,11 @@ done
 # platform: OS X 10.9 without the Command Line Tools has only a stub otool; clang22 ships llvm-otool.
 if [ -z "${OTOOL:-}" ] && ! otool -l /bin/sh >/dev/null 2>&1; then OTOOL="$(dirname "$OBJC")/llvm-otool"; fi
 OTOOL="${OTOOL:-otool}"; DYLDINFO=""; export OTOOL DYLDINFO
-VIEW="${SDK_VIEW-}"
-if [ -z "${SDK_VIEW+set}" ]; then
-  : > "$T/v.swift"
-  VIEW="$("$TC/bin/swiftc" -### -typecheck "$T/v.swift" 2>/dev/null | sed -n 's/.* -sdk "\{0,1\}\([^ "]*\)"\{0,1\} .*/\1/p' | sed -n 1p)"
-  case "$VIEW" in */sdk/MacOSX10.9.sdk) VIEW="${VIEW%/sdk/MacOSX10.9.sdk}" ;; *) VIEW="" ;; esac
-fi
-[ -z "$VIEW" ] || [ -f "$VIEW/overlay.json" ] || fail "the SDK view $VIEW has no overlay.json"
-# The SDK clang reads: through a view, the plain SDK it was made from, whose paths its overlay.json names (the
-# view's sdk/ links into it); else the cached one with SDKSettings.json.
+# The sysroot: the cached 10.9 SDK with SDKSettings.json (the bare one is the family toolchain file's case, below).
 SDK="${SDKROOT:-}"
-[ -n "$SDK" ] || [ -z "$VIEW" ] || SDK="$(CDPATH= cd -P -- "$VIEW/sdk/MacOSX10.9.sdk/System/.." && pwd -P)" \
-  || fail "the SDK view $VIEW links to no plain SDK"
 [ -n "$SDK" ] || SDK="$(MAVERICKS_SDK_SETTINGS_JSON=1 sh "$TC/libexec/mavergreen-swift/fetch_sdk.sh")" \
   || fail "could not obtain the Mac OS X 10.9 SDK"
-echo "toolchain $TC; package $PKG; clang $OBJC; SDK $SDK; SDK view ${VIEW:-none}"
+echo "toolchain $TC; package $PKG; clang $OBJC; SDK $SDK"
 
 # configure <src> <build> [cmake args] -- configures the sample, its log in <build>.log.
 configure() {
@@ -109,11 +97,7 @@ configure() {
   # platform: the importer's module cache is keyed on neither the API notes' contents nor a VFS overlay's,
   #           so one shared with other compiles (the host's default) can hand these a module imported another
   #           way; a private one cannot.
-  if [ -n "$VIEW" ]; then
-    set -- "$@" -DCMAKE_Swift_FLAGS="-module-cache-path $T/module-cache" -DCMAKE_OBJC_FLAGS="-ivfsoverlay $VIEW/overlay.json"
-  else
-    set -- "$@" -DCMAKE_Swift_FLAGS="-module-cache-path $T/module-cache"
-  fi
+  set -- "$@" -DCMAKE_Swift_FLAGS="-module-cache-path $T/module-cache"
   shipyard-cmake "$@" > "$_bld.log" 2>&1
 }
 
@@ -219,7 +203,7 @@ said "$T/sdk113.log" "MavergreenSwift: CMAKE_OSX_SYSROOT $SDK113 is not the Mac 
 
 echo "-- familyToolchainFile: under shipyard's toolchain file, whose SDK has no SDKSettings.json, Swift records SDK 10.9"
 if [ -f "$FAMILY_TOOLCHAIN" ]; then
-  # Its sysroot is the bare SDK, which the view does not name, so neither compiler gets the view here.
+  # Its sysroot is the bare SDK; the package still hands both compilers the view.
   shipyard-cmake -S "$T/plain/src" -B "$T/family" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$FAMILY_TOOLCHAIN" \
     -DCMAKE_OBJC_COMPILER="$OBJC" -DCMAKE_C_COMPILER="$OBJC" -DMavergreenSwift_DIR="$PKG" -DMavergreenSwift_PREFIX="$TC" \
     -DCMAKE_Swift_FLAGS="-module-cache-path $T/module-cache" > "$T/family.log" 2>&1 \
