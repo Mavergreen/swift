@@ -39,8 +39,8 @@
 #   caller prints, saying so) as named, each link Cocoa and the
 #   rpaths @loader_path/. and the runtime's, an ObjC++ one as C++; each clang compile reads the SDK through a view
 #   (-isysroot <view>/sdk/MacOSX10.9.sdk -ivfsoverlay <view>/overlay.json): SDK_VIEW, which reaches the library's
-#   swiftc too, or without it the view SWIFTC applies of its own (the -sdk its -### names), and OBJCXX_SDK_VIEW takes
-#   SDK_VIEW's place in the objcxx compiles; a missing clang22, or a caller that does not build, fails the bundle, naming it. A fake
+#   swiftc too, or without it the view SWIFTC applies of its own (the -sdk its -### names), the objcxx compiles'
+#   as every other's (OBJCXX_SDK_VIEW, retired, changes nothing); a missing clang22, or a caller that does not build, fails the bundle, naming it. A fake
 #   compiler, a fake clang and fake install_name_tools record their calls.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -62,7 +62,7 @@ printf '#!/bin/sh\necho "named $*" >> "%s/int-calls"\n' "$T" > "$T/named-int"
 chmod +x "$T/fake-swiftc" "$T/bin/install_name_tool" "$T/c22/bin/llvm-install-name-tool" "$T/named-int"
 # Unless a case says otherwise, no clang22 (the box has one installed, at the default prefix).
 CLANG22_PREFIX="$T/no-clang22"; export CLANG22_PREFIX; unset INSTALL_NAME_TOOL SDK_VIEW OBJCXX_SDK_VIEW SDKROOT
-# SDK views as recaulk-materialize makes them: SDK_VIEW's, OBJCXX_SDK_VIEW's and the one the fake swiftc's -### names
+# SDK views as recaulk-materialize makes them: SDK_VIEW's, another and the one the fake swiftc's -### names
 # as its own; and the importer directory SDK_VIEW's YAML is written of.
 for d in view cxx-view own-view; do mkdir -p "$T/$d/sdk/MacOSX10.9.sdk"; echo '{}' > "$T/$d/overlay.json"; done
 mkdir -p "$T/imp"; RECAULK_IMPORTER="$T/imp"; export RECAULK_IMPORTER
@@ -375,7 +375,7 @@ objc_checks /usr/local/mavergreen/swift-runtime/lib/swift
 [ "$(grep -c -- "^-isysroot $T/view/sdk/MacOSX10.9.sdk -ivfsoverlay $T/view/overlay.json .* -c " "$T/cc-calls")" = 6 ] || fail "the caller's compile lacks the SDK or view: $(cat "$T/cc-calls")"
 grep -q -- "-O $T/osrc/zz_test.swift -o $B/zz_test\$" "$T/calls" || fail "a tests/*.swift took the view in SWIFTC= mode: $(cat "$T/calls")"
 
-echo "-- tests/objc/: OBJCXX_SDK_VIEW takes SDK_VIEW's place in the objcxx compiles (clang's), not in the library's"
+echo "-- tests/objc/: OBJCXX_SDK_VIEW, retired, takes no compile from SDK_VIEW, objcxx's included"
 rm -f "$T/calls" "$T/cc-calls"
 tarball="$(unset SWIFT_RUNTIME_PREFIX; PATH="$T/bin:$PATH" CLANG22_PREFIX="$T/c22" SWIFTC="$T/fake-swiftc" SDK_VIEW="$T/view" \
   OBJCXX_SDK_VIEW="$T/cxx-view" SELFTEST_SRC="$T/osrc" DIST="$T/dist" sh "$REPO/make-selftest.sh" | tail -1)"
@@ -384,7 +384,7 @@ objc_checks /usr/local/mavergreen/swift-runtime/lib/swift
 [ "$(grep -c -- "^$VF -emit-library .*-module-name hb " "$T/calls")" = 6 ] \
   || fail "the library's builds do not all read SDK_VIEW: $(cat "$T/calls")"
 for v in $VARIANTS; do
-  want="$T/view"; case "$v" in objcxx*) want="$T/cxx-view" ;; esac
+  want="$T/view"
   grep -q -- "^-isysroot $want/sdk/MacOSX10.9.sdk -ivfsoverlay $want/overlay.json .* -o [^ ]*/main-$v\.o\$" "$T/cc-calls" || fail "$v's compile does not read $want: $(cat "$T/cc-calls")"
 done
 

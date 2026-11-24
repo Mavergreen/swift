@@ -15,8 +15,11 @@
 #   stamp.json names its profile and pins.env's Recaulk; and, through the AppKit view and the overlays' laid-out API
 #   notes, AppKit's option sets and enums take the Swift names later SDKs give them, nested in their classes
 #   (NSView.AutoresizingMask.width, NSFontDescriptor.SymbolicTraits.monoSpace, NSWindow.StyleMask.resizable, ...),
-#   which the Foundation view, lacking those types, does not give. That part SKIPs (77) without such a build root.
-#   Env: MAVERICKS_BUILD_ROOT, SWIFT_WORK.
+#   which the Foundation view, lacking those types, does not give, and NSApplication.shared is a class property; and
+#   with clang22 (CLANG22_PREFIX, else mavericks-clang-22's pkg), Objective-C++ that imports Cocoa compiles through
+#   the AppKit view, with and without modules, as make-selftest.sh's objcxx and objcxx-modules callers do. That part
+#   SKIPs (77) without such a build root.
+#   Env: MAVERICKS_BUILD_ROOT, SWIFT_WORK, CLANG22_PREFIX.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -128,6 +131,7 @@ func names() {
   let _: NSWindow.StyleMask = [.resizable, .titled, .closable, .miniaturizable]
   let _: NSEvent.ModifierFlags = [.command, .shift]
   let _: NSCompositingOperation = .xor
+  let _: NSApplication = NSApplication.shared
 }
 SWIFT
 # typecheck <view> <log>: names.swift through <view>, as make-selftest.sh compiles a test.
@@ -141,4 +145,28 @@ typecheck "$AV" "$T/appkit.log" || { cat "$T/appkit.log" >&2; fail "AppKit's nes
 echo "-- through the Foundation view alone, they do not: the AppKit view is what gives them"
 if typecheck "$FV" "$T/foundation.log"; then fail "the nested names resolve without the AppKit view"; fi
 grep -q 'AutoresizingMask' "$T/foundation.log" || fail "the Foundation view's typecheck failed for another reason: $(cat "$T/foundation.log")"
+
+echo "-- through the AppKit view, Objective-C++ that imports Cocoa compiles, with modules and without"
+OBJC=""
+for c in ${CLANG22_PREFIX:+"$CLANG22_PREFIX"} /usr/local/mavergreen/clang22 /usr/local/mavergreen/clang22-cross; do
+  if [ -x "$c/bin/clang" ]; then OBJC="$c/bin/clang"; break; fi
+done
+[ -n "$OBJC" ] || { echo "no clang22 (CLANG22_PREFIX, or mavericks-clang-22's pkg) -- skipping"; exit 77; }
+cat > "$T/cocoa.mm" <<'OBJCXX'
+#import <Cocoa/Cocoa.h>
+#include <string>
+int main() {
+  NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(1, 1)];
+  [image setTemplate:YES];
+  std::string s([[NSApplication sharedApplication].className UTF8String]);
+  return [image isTemplate] && !s.empty() ? 0 : 1;
+}
+OBJCXX
+# platform: the objcxx-modules caller is built with -fno-cxx-modules (make-selftest.sh's usage), so this is too.
+for m in "" "-fmodules -fno-cxx-modules -fmodules-cache-path=$T/objcxx-mc"; do
+  # shellcheck disable=SC2086  # $m's words are space-free
+  "$OBJC" -x objective-c++ -fsyntax-only -target x86_64-apple-macos10.9 -isysroot "$AV/sdk/MacOSX10.9.sdk" \
+    -ivfsoverlay "$AV/overlay.json" $m "$T/cocoa.mm" > "$T/objcxx.log" 2>&1 \
+    || { cat "$T/objcxx.log" >&2; fail "Objective-C++ importing Cocoa does not compile through the AppKit view${m:+ ($m)}"; }
+done
 echo "PASS"

@@ -18,9 +18,9 @@
 //           matches, to [255, 38, 0, 255] on 10.9.5: the byte-exact checks fill with device red, and one fill with
 //           NSColor.red (iTerm2's colour path) asserts only that its pixel is reddish.
 // platform: the 10.9 headers carry no nullability, so NSBitmapImageRep(bitmapDataPlanes:...) and the like import
-//           as implicitly unwrapped, and declare +sharedApplication, -bitmapData and -bytesPerRow as methods (the
-//           AppKit view leaves NSApplication.h and NSBitmapImageRep.h as 10.9 has them): each is written as a 10.9
-//           client writes it, NSApplication.shared() included.
+//           as implicitly unwrapped, and declare -bitmapData and -bytesPerRow as methods (the AppKit view leaves
+//           NSBitmapImageRep.h as 10.9 has it): each is written as a 10.9 client writes it. The AppKit view declares
+//           +sharedApplication as a class property, as later SDKs do, so it is NSApplication.shared.
 
 import Cocoa
 
@@ -108,8 +108,8 @@ func frameAndClip() {
 
 // --- `import Cocoa`, not AppKit: that this file compiles and reaches these is the check
 func importCocoa() {
-  let app: NSApplication? = NSApplication.shared()
-  check(app != nil && app === NSApplication.shared(), "importCocoa: NSApplication.shared() is not one application")
+  let app: NSApplication = NSApplication.shared
+  check(app === NSApplication.shared, "importCocoa: NSApplication.shared is not one application")
   let fill: (NSRect) -> () -> Void = { r in { r.fill() } }
   _ = fill
 }
