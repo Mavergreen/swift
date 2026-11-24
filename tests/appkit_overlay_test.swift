@@ -7,13 +7,16 @@
 // with the clear colour (iTerm2's call); NSRect.frame(withWidth:), which sets an edge and leaves the centre; an
 // NSView subclass's isFlipped and draw(_:) overrides, and an NSViewController subclass's loadView(); the nested
 // Swift names a client leans on (NSWindow.StyleMask, NSWindow.BackingStoreType, NSEvent.ModifierFlags) and the font
-// families NSFontManager lists. A program that only draws need not load libswiftAppKit, so it is dlopened by its
-// @rpath name, and must come from the directory libswiftCore came from. It compiles with no warning in Swift 6
+// families NSFontManager lists. libswiftAppKit, which this program links for NSRect.fill(), is dlopened by its
+// @rpath name too, and must come from the directory libswiftCore came from. It compiles with no warning in Swift 6
 // mode too (the marker above). Exits non-zero on any failure.
 // platform: drawing through display() needs a window, so this program decides, as tests/objc/appkit_headless
 //           does, whether it has a usable window server session: CGSessionCopyCurrentDictionary gives one that
 //           belongs to this user (kCGSessionUserIDKey == getuid()) and is on the console. Without one it prints
 //           "skipped: subclassOverrides: display: no window server session" and still asserts the rest.
+// platform: on 10.9 NSColor.red is a calibrated (Generic RGB) colour, which a fill into a device-RGB bitmap colour-
+//           matches, to [255, 38, 0, 255] on 10.9.5: the byte-exact checks fill with device red, and one fill with
+//           NSColor.red (iTerm2's colour path) asserts only that its pixel is reddish.
 // platform: the 10.9 headers carry no nullability, so NSBitmapImageRep(bitmapDataPlanes:...) and the like import
 //           as implicitly unwrapped, and declare +sharedApplication, -bitmapData and -bytesPerRow as methods (the
 //           AppKit view leaves NSApplication.h and NSBitmapImageRep.h as 10.9 has them): each is written as a 10.9
@@ -33,6 +36,7 @@ func newRep() -> NSBitmapImageRep? {
   for i in 0..<(rep.bytesPerRow() * rep.pixelsHigh()) { d[i] = 0 }
   return rep
 }
+func deviceRed() -> NSColor { NSColor(deviceRed: 1, green: 0, blue: 0, alpha: 1) }
 func pixel(_ rep: NSBitmapImageRep, _ x: Int, _ y: Int) -> [UInt8] {
   let p = rep.bitmapData()! + y * rep.bytesPerRow() + x * 4
   return [p[0], p[1], p[2], p[3]]
@@ -69,10 +73,17 @@ func overlayDylib() {
 func fillUsed() {
   guard let rep = newRep() else { check(false, "fillUsed: a 4x4 bitmap"); return }
   drawing(into: rep, "fillUsed") {
+    deviceRed().set()
+    NSRect(x: 0, y: 0, width: 4, height: 4).fill()
+  }
+  check(pixel(rep, 1, 1) == [255, 0, 0, 255], "fillUsed: pixel (1,1) is \(pixel(rep, 1, 1)) after fill(), not device red")
+  // NSColor.red, colour-matched into the device-RGB rep (see the header): reddish, not exact.
+  drawing(into: rep, "fillUsed") {
     NSColor.red.set()
     NSRect(x: 0, y: 0, width: 4, height: 4).fill()
   }
-  check(pixel(rep, 1, 1) == [255, 0, 0, 255], "fillUsed: pixel (1,1) is \(pixel(rep, 1, 1)) after fill(), not red")
+  let p = pixel(rep, 1, 1)
+  check(p[0] >= 200 && p[1] <= 64 && p[2] <= 64 && p[3] == 255, "fillUsed: pixel (1,1) is \(p) after NSColor.red's fill(), not reddish")
   drawing(into: rep, "fillUsed") {
     NSColor.clear.set()
     NSRect(x: 0, y: 0, width: 4, height: 4).fill(using: .copy)
@@ -84,7 +95,7 @@ func fillUsed() {
 func frameAndClip() {
   guard let rep = newRep() else { check(false, "frameAndClip: a 4x4 bitmap"); return }
   drawing(into: rep, "frameAndClip") {
-    NSColor.red.set()
+    deviceRed().set()
     NSRect(x: 0, y: 0, width: 4, height: 4).frame(withWidth: 1)
   }
   check(pixel(rep, 0, 1) == [255, 0, 0, 255], "frameAndClip: edge pixel (0,1) is \(pixel(rep, 0, 1)), not red")

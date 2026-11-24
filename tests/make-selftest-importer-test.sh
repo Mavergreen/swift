@@ -10,8 +10,9 @@
 #   `-Xcc -iapinotes-modules -Xcc <dir>` when APINOTES does, on every compile; none, when none is set and the build root has no overlays/ (else that root's importer directory, SDK view and apinotes); every compile has its own private -module-cache-path, which is removed;
 #   a name that is no directory (no file, for SDK_VIEW and OBJCXX_SDK_VIEW) is refused before anything is compiled; and no temporary YAML is left behind.
 #   An objc/<dir>/ caller's library, every build of it, and its mrc, arc, mrc-modules and arc-modules compiles read
-#   SDK_VIEW's view; its objcxx and objcxx-modules compiles (clang's) read OBJCXX_SDK_VIEW's (unset, the build root's
-#   overlays/sdk-metadata/foundation/overlay.json, else SDK_VIEW's).
+#   SDK_VIEW's view; its objcxx and objcxx-modules compiles (clang's) read OBJCXX_SDK_VIEW's (unset, and SDK_VIEW the
+#   build root's AppKit view, the build root's overlays/sdk-metadata/foundation/overlay.json, else SDK_VIEW's), and
+#   each compile reads one view.
 #   A fake compiler records its arguments and reads the YAML while it runs, and a fake clang its own. SKIPs without a shipyard.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -106,6 +107,7 @@ objc_views() {  # objc_views <view of the library and of mrc..arc-modules> <view
     want="$1"; case "$v" in objcxx*) want="$2" ;; esac
     c="$(grep -- "/main-$v\.o>\$" "$T/cc-argv")" || fail "no compile for $v: $(cat "$T/cc-argv")"
     case "$c" in *"<-ivfsoverlay><$want>"*) ;; *) fail "$v's compile does not read $want: $c" ;; esac
+    [ "$(printf '%s\n' "$c" | grep -o '<-ivfsoverlay>' | wc -l | tr -d ' ')" = 1 ] || fail "$v's compile reads more than one view: $c"
   done
 }
 rm -f "$T/argv" "$T/cc-argv"
@@ -114,6 +116,9 @@ objc_views "$AV" "$FV"
 rm -f "$T/argv" "$T/cc-argv"
 run SELFTEST_SRC="$T/osrc" CLANG22_PREFIX="$T/c22" OBJCXX_SDK_VIEW="$T/other-view.json" || { cat "$T/log"; fail "make-selftest.sh failed with OBJCXX_SDK_VIEW"; }
 objc_views "$AV" "$T/other-view.json"
+rm -f "$T/argv" "$T/cc-argv"
+run SELFTEST_SRC="$T/osrc" CLANG22_PREFIX="$T/c22" SDK_VIEW="$T/other-view.json" || { cat "$T/log"; fail "make-selftest.sh failed with SDK_VIEW and an ObjC caller"; }
+objc_views "$T/other-view.json" "$T/other-view.json"
 rm -f "$T/argv" "$T/cc-argv"
 rm "$FV"
 run SELFTEST_SRC="$T/osrc" CLANG22_PREFIX="$T/c22" || { cat "$T/log"; fail "make-selftest.sh failed with an ObjC caller and no Foundation view"; }

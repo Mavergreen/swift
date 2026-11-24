@@ -12,6 +12,8 @@
 // platform: swiftc's generated header marks every Swift class objc_subclassing_restricted, open or not, so clang
 //           refuses `@interface ASObjCView : ASView`; the subclass is made at run time (objc_allocateClassPair, then
 //           class_addMethod), as Key-Value Observing makes its subclass of an observed Swift class.
+// platform: 10.9's objc_allocateClassPair copies no Swift metadata or vtable, so ASObjCView must only ever get
+//           Objective-C messages; ASView has no Swift-dispatched member to call on it.
 // platform: drawing a view needs a window, so this program decides, as tests/objc/appkit_headless does, whether it
 //           has a usable session: CGSessionCopyCurrentDictionary gives one that belongs to this user
 //           (kCGSessionUserIDKey == getuid()) and is on the console (kCGSessionOnConsoleKey). Without one it prints

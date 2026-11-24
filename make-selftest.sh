@@ -48,8 +48,9 @@
 #                             CoreGraphics and Foundation overlays' view, with AppKit's facts layered on it),
 #                             or, when that is not there, none, with a warning naming it. SWIFTC= mode passes
 #                             none: that swiftc's own. OBJCXX_SDK_VIEW=<file> is the view the Objective-C
-#                             callers' objcxx compiles read instead (below): unset, the Foundation overlays'
-#                             own, $WORK/overlays/sdk-metadata/foundation/overlay.json, when there, else SDK_VIEW.
+#                             callers' objcxx compiles read instead (below): unset, and SDK_VIEW the build
+#                             root's AppKit view, the Foundation overlays' own,
+#                             $WORK/overlays/sdk-metadata/foundation/overlay.json, when there, else SDK_VIEW.
 #                             Each run's module cache is its own, as the importer's is keyed on none of these.
 #            SWIFTC=<swiftc>  exactly `$SWIFTC -O|-Onone <file> -o <out>`: this repo's own toolchain,
 #                             on 10.9, whose defaults supply target, SDK and rpath. With SWIFT_RUNTIME_PREFIX
@@ -78,8 +79,8 @@
 #          AppKit through it; later SDKs declare -isTemplate and -setTemplate: there instead. swiftc's importer
 #          reads the headers as Objective-C, so the library is built through the AppKit view either way, and only
 #          the Objective-C++ compiles read the Foundation overlays' view, whose AppKit headers are 10.9's, until
-#          Recaulk guards it. Its generated header names only the library's own classes and the SDK's, which both
-#          views declare.
+#          Recaulk guards it. Today's callers' generated headers name only their libraries' own classes and the
+#          SDK's, which both views declare; a library exposing a type only the AppKit view declares breaks this.
 #          SELFTEST_SUPPORT=<dir> (scripts/stage-selftest-support.sh's layout, which build.sh stages as
 #          $SWIFT_BUILD/payload/selftest-support) adds upstream's own tests (spec: "Upstream tests"): each
 #          <dir>/upstream/<layer>/<path>.args, compiled from <path> (for a .gyb, gyb's output beside it) at
@@ -196,7 +197,7 @@ else
     echo "make-selftest: warning: no $SDK_VIEW_DEFAULT (the overlays' SDK view), so the tests see the bare 10.9 headers" >&2
   fi
   OBJCXX_VIEW_DEFAULT="$WORK/overlays/sdk-metadata/foundation/overlay.json"
-  [ -n "${OBJCXX_SDK_VIEW:-}" ] || ! [ -f "$OBJCXX_VIEW_DEFAULT" ] || OBJCXX_SDK_VIEW="$OBJCXX_VIEW_DEFAULT"
+  [ -n "${OBJCXX_SDK_VIEW:-}" ] || [ "${SDK_VIEW:-}" != "$SDK_VIEW_DEFAULT" ] || ! [ -f "$OBJCXX_VIEW_DEFAULT" ] || OBJCXX_SDK_VIEW="$OBJCXX_VIEW_DEFAULT"
   OBJCXX_SDK_VIEW="${OBJCXX_SDK_VIEW:-${SDK_VIEW:-}}"
   [ -z "$OBJCXX_SDK_VIEW" ] || [ -f "$OBJCXX_SDK_VIEW" ] || { echo "make-selftest: OBJCXX_SDK_VIEW=$OBJCXX_SDK_VIEW is no file" >&2; exit 1; }
   if [ -n "${APINOTES:-}" ]; then
