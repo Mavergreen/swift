@@ -1,4 +1,5 @@
 # tests/upstream/appkit.list -- upstream Swift's own tests for the appkit layer, as the 10.9 gate runs them.
+# selftest: needs the SDK view
 # Every candidate scripts/upstream-tests.py's survey finds in the pinned tree (a test with a RUN: line that
 # the appkit classifier picks: it imports AppKit or Cocoa, here or under test/Interpreter/SDK) appears once:
 # `include <path>`, built by make-selftest.sh with its compile-line through the AppKit SDK view and run by
@@ -6,7 +7,10 @@
 # does not compile against the 10.9 SDK, with the error; its RUN: line is one compile-line refuses, quoted as
 # it says, with what the test would need to run; it is an ObjectiveC test, which
 # tests/upstream/objectivec.list decides, so it is built once). An include needs no run loop, no window and
-# no window server session. build.sh's step 5b checks this list against the tree, so a Swift bump that adds
+# no window server session. The includes import AppKit through the overlay and run CoreGraphics and Foundation
+# bridging; none calls into libswiftAppKit (the linker drops its unused autolink). They are built through the
+# AppKit SDK view, as the overlays were (the marker above: make-selftest.sh's SWIFTC= mode leaves them out
+# without SDK_VIEW). build.sh's step 5b checks this list against the tree, so a Swift bump that adds
 # a test, or gives an included one a RUN: form, compiler flag or REQUIRES:/UNSUPPORTED: the script does not
 # know, stops the build until the list is reviewed (a changed source does not; the gate runs it).
 exclude test/Interpreter/SDK/Cocoa_transitive.swift -- RUN's %target-build-swift writes no %t executable (upstream only compiles it, to see Cocoa bring in the ObjectiveC overlay; nothing runs)
@@ -18,5 +22,5 @@ exclude test/Interpreter/SDK/objc_factory_method.swift -- does not compile again
 exclude test/Interpreter/SDK/objc_ns_enum.swift -- does not compile against the 10.9 SDK, whose NS_ENUM NSButtonType imports as the top-level NSButtonType, which the AppKit API notes do not nest (line 15, "type 'NSButton' has no member 'ButtonType'")
 exclude test/Interpreter/SDK/object_literals.swift -- RUN uses %empty-directory (%t/Test.app/Contents/MacOS: it builds the test into an app bundle with Inputs/object_literals-Resources copied in, and hands it the resources as arguments, as #fileLiteral and #imageLiteral need the main bundle's)
 exclude test/Interpreter/SDK/submodules_smoke_test.swift -- RUN's %target-build-swift writes no %t executable (upstream typechecks it with -verify and emits IR; nothing runs)
-exclude test/stdlib/Reflection_objc.swift -- an ObjectiveC test: tests/upstream/objectivec.list decides it
+exclude test/stdlib/Reflection_objc.swift -- an ObjectiveC test: tests/upstream/objectivec.list decides it (and excludes it: RUN uses %target-clang)
 exclude validation-test/stdlib/NewArray.swift.gyb -- RUN uses -Xfrontend -disable-access-control, which no included test is known to need

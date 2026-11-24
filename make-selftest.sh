@@ -69,7 +69,7 @@
 #          bin/lib<dir>.dylib, which they find by @loader_path/.
 #          (run-selftest.sh runs no bin/*.dylib). The clang is CLANG22_PREFIX's bin/clang; unset, SWIFTC= mode's is
 #          /usr/local/mavergreen/clang22's, the default mode's fetch-clang22.sh's. The default mode's clang reads its
-#          SDK (-isysroot) through SDK_VIEW, as its swiftc does. SWIFTC= mode gives these compiles, and only these,
+#          SDK (-isysroot) through SDK_VIEW, as its swiftc does. SWIFTC= mode gives these compiles, and a view-needing upstream layer's (below),
 #          SDK_VIEW when it is set: the library's swiftc, and the clang, which then reads $SDKROOT, else the SDK
 #          fetch_sdk.sh gives with MAVERICKS_SDK_SETTINGS_JSON=1 (the toolchain's swiftc's), through it. In either
 #          mode the objcxx and objcxx-modules compiles (clang's, not the library's swiftc's) read OBJCXX_SDK_VIEW in
@@ -92,7 +92,12 @@
 #          FileCheck's options, one per line) also gets upstream/check/<layer>-<name>[-v<n>].args, those
 #          options, and .swift, the source FileCheck reads (for a .gyb, the .gyb, as lit's %s is that),
 #          one pair for both builds; and <dir>/lib, the test-support dylibs,
-#          is copied to the bundle's lib/, which that rpath reaches from upstream/bin/. The support
+#          is copied to the bundle's lib/, which that rpath reaches from upstream/bin/. A layer staged with
+#          upstream/<layer>/needs-the-SDK-view (its list's `# selftest: needs the SDK view`, as appkit.list's)
+#          imports what only the AppKit view declares as the overlays were built: SWIFTC= mode, whose compiler
+#          applies no view of its own, builds it only with SDK_VIEW set, through it (-Xcc -ivfsoverlay -Xcc
+#          <view>), and otherwise leaves it out, one `skipped: upstream/bin/<name> (...)` line per build
+#          named; the default mode builds it through SDK_VIEW as every test. The support
 #          modules are binary .swiftmodule files: the compiler here must be the release that built them.
 #          Env: MAVERICKS_BUILD_ROOT, SWIFT_WORK, TC (toolchain usr/), DIST (output dir), RECAULK_IMPORTER, SDK_VIEW,
 #          OBJCXX_SDK_VIEW, APINOTES,
@@ -243,6 +248,24 @@ if [ -n "${SELFTEST_SUPPORT:-}" ]; then
     UPSTREAM="$(printf '%s\n' "$UPSTREAM" | grep -v '^[^ ]* [^ ]* concurrency-' || :)"
     echo "skipped: upstream's concurrency tests (they need this repo's compiler, not the swift.org one)" >&2
   fi
+  # A layer staged as needing the SDK view (stage-selftest-support.sh's needs-the-SDK-view) imports what only that
+  # view declares as the overlays were built; SWIFTC= mode's compiler applies none but SDK_VIEW (see the usage).
+  if [ -n "${SWIFTC:-}" ] && [ -z "${SDK_VIEW:-}" ]; then
+    _nv_keep=""
+    while read -r _nv_a _nv_s _nv_n _nv_rest; do
+      [ -n "$_nv_a" ] || continue
+      _nv_l="${_nv_a#"$SELFTEST_SUPPORT/upstream/"}"
+      if [ -f "$SELFTEST_SUPPORT/upstream/${_nv_l%%/*}/needs-the-SDK-view" ]; then
+        echo "skipped: upstream/bin/$_nv_n (needs the SDK view, which SWIFTC= mode is given only by SDK_VIEW)" >&2
+      else
+        _nv_keep="$_nv_keep$_nv_a $_nv_s $_nv_n $_nv_rest
+"
+      fi
+    done <<EOF_NV
+$UPSTREAM
+EOF_NV
+    UPSTREAM="$_nv_keep"
+  fi
   DUP="$(printf '%s\n' "$UPSTREAM" | awk '{ print $3 }' | LC_ALL=C sort | uniq -d)"
   [ -z "$DUP" ] || { echo "make-selftest: two upstream tests would be named $DUP" | tr '\n' ' ' >&2; echo >&2; exit 1; }
 fi
@@ -310,6 +333,11 @@ if [ -n "${SELFTEST_SUPPORT:-}" ]; then
     fi
     # The compile-line, one argument per line (an availability macro holds spaces), becomes "$@".
     set --; while IFS= read -r a; do set -- "$@" "$a"; done < "$args"
+    # SWIFTC= mode reaches here with a layer that needs the view only when SDK_VIEW is set; it compiles through it.
+    _l="${args#"$SELFTEST_SUPPORT/upstream/"}"
+    if [ -n "${SWIFTC:-}" ] && [ -f "$SELFTEST_SUPPORT/upstream/${_l%%/*}/needs-the-SDK-view" ]; then
+      set -- -Xcc -ivfsoverlay -Xcc "$SDK_VIEW" "$@"
+    fi
     for o in O Onone; do
       out="$B/upstream/bin/$n"; [ "$o" = O ] || out="$out-Onone"
       compile "$o" "$src" "$out" "$@" -I "$SELFTEST_SUPPORT/modules" -L "$SELFTEST_SUPPORT/lib" \

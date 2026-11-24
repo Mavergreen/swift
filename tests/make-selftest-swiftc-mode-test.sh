@@ -23,7 +23,9 @@
 #   upstream/check/<name>.swift, the source FileCheck reads (for a .gyb, the .gyb itself), one for both
 #   -O and -Onone, named as the binary less -Onone; two tests of one name, or a <dir> without lib/, are refused before anything
 #   is compiled. Upstream's concurrency layer is built in SWIFTC= mode and skipped, saying so, in the default
-#   mode, whose swift.org compiler refuses its 10.9 async code. Each objc/<dir>/ beside the tests is built by
+#   mode, whose swift.org compiler refuses its 10.9 async code. A layer staged with upstream/<layer>/needs-the-SDK-view
+#   (its list is marked so) is left out of SWIFTC= mode without SDK_VIEW, one `skipped:` line per build named, and
+#   with SDK_VIEW it is built through that view (-Xcc -ivfsoverlay -Xcc <view>), the other layers still without it. Each objc/<dir>/ beside the tests is built by
 #   lib.sh's objc_caller_build, six ways, with CLANG22_PREFIX's clang: its library's swiftc call takes the header
 #   and install-name flags (and, with SWIFT_RUNTIME_PREFIX, the padding and rpath replacement), each variant's
 #   compile its -fobjc-arc, -fmodules, -x objective-c++ and -fno-cxx-modules (with the OBJC_CALLER_NOTE the
@@ -224,6 +226,33 @@ if grep -q 'concurrency' "$T/calls"; then fail "the default mode built an upstre
 grep -q "skipped: upstream's concurrency tests (they need this repo's compiler, not the swift.org one)" "$T/out" \
   || fail "the default mode did not say it skips upstream's concurrency tests: $(cat "$T/out")"
 rm -r "$SUP/upstream/concurrency"
+
+echo "-- SELFTEST_SUPPORT: a layer that needs the SDK view is left out of SWIFTC= mode without SDK_VIEW, saying so,"
+echo "   and built through the view with it"
+KD="$SUP/upstream/appkit/test/Interpreter/SDK"; mkdir -p "$KD"; : > "$SUP/upstream/appkit/needs-the-SDK-view"
+: > "$KD/Kit.swift"; printf '%s\n' -swift-version 4 -module-name main > "$KD/Kit.swift.args"; cp "$KD/Kit.swift.args" "$KD/Kit.swift.2.args"
+rm -f "$T/calls"
+( unset SWIFT_RUNTIME_PREFIX SDK_VIEW; PATH="$T/bin:$PATH" SWIFTC="$T/fake-swiftc" SELFTEST_SUPPORT="$SUP" DIST="$T/dist" sh "$REPO/make-selftest.sh" ) > "$T/out" 2>&1 \
+  || fail "SWIFTC= mode failed with a layer that needs the view: $(cat "$T/out")"
+if grep -q 'upstream/appkit/' "$T/calls"; then fail "SWIFTC= mode without SDK_VIEW built the appkit layer: $(grep upstream/appkit/ "$T/calls")"; fi
+grep -q -- "$SUP/upstream/darwin/test/stdlib/Foo.swift -o $U/darwin-Foo " "$T/calls" || fail "SWIFTC= mode without SDK_VIEW left out darwin's Foo: $(cat "$T/calls")"
+for n in appkit-Kit appkit-Kit-v2; do
+  grep -qxF "skipped: upstream/bin/$n (needs the SDK view, which SWIFTC= mode is given only by SDK_VIEW)" "$T/out" \
+    || fail "SWIFTC= mode did not say it left out $n: $(cat "$T/out")"
+done
+rm -f "$T/calls"
+( unset SWIFT_RUNTIME_PREFIX; PATH="$T/bin:$PATH" SWIFTC="$T/fake-swiftc" SDK_VIEW="$T/view.json" SELFTEST_SUPPORT="$SUP" DIST="$T/dist" sh "$REPO/make-selftest.sh" ) > "$T/out" 2>&1 \
+  || fail "SWIFTC= mode with SDK_VIEW failed with a layer that needs the view: $(cat "$T/out")"
+for o in O Onone; do
+  sfx=""; [ "$o" = O ] || sfx=-Onone
+  for n in appkit-Kit appkit-Kit-v2; do
+    grep -qxF -- "-$o $KD/Kit.swift -o $U/$n$sfx -Xcc -ivfsoverlay -Xcc $T/view.json -swift-version 4 -module-name main $TAIL" "$T/calls" \
+      || fail "no -$o call through the view for $n: $(cat "$T/calls")"
+  done
+done
+if grep -- "darwin-Foo" "$T/calls" | grep -q -- '-ivfsoverlay'; then fail "a layer that does not need the view got it: $(grep darwin-Foo "$T/calls")"; fi
+if grep -q '^skipped: upstream/bin/appkit' "$T/out"; then fail "SWIFTC= mode with SDK_VIEW still left the appkit layer out: $(cat "$T/out")"; fi
+rm -r "$SUP/upstream/appkit"
 
 echo "-- SELFTEST_SUPPORT: a dir without lib/, or two tests of one name, is refused before any compile"
 mkdir -p "$T/nolib/modules" "$T/nolib/upstream"

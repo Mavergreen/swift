@@ -15,8 +15,8 @@
 #   %target-run-simple-* lines, each its own variant (variants counts them; compile-line <n> prints the nth).
 #   REQUIRES:/UNSUPPORTED: are lit's, comma lists included, against lit's default configuration (the
 #   just-built libraries: no back-deployment or OS runtime) with Concurrency and libdispatch. lit's private
-#   module cache (%empty-directory(%t/cache), -module-cache-path %t/cache) is no step of the gate's: it builds
-#   with make-selftest.sh's own. Given a swift tree (SWIFT_TREE, else $MAVERICKS_BUILD_ROOT/swift/work/swift),
+#   module cache (%empty-directory(%t/cache), -module-cache-path %t/cache) is no step of the gate's, which names
+#   no cache (make-selftest.sh's default mode has a fresh one of its own, SWIFTC= mode its compiler's default). Given a swift tree (SWIFT_TREE, else $MAVERICKS_BUILD_ROOT/swift/work/swift),
 #   every tests/upstream/*.list must cover its layer's candidates there, appkit.list among them.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -266,7 +266,7 @@ cl test/stdlib/FlagSil.swift '-Xfrontend
 -sil-verify-all
 -module-name
 main'
-# lit's private module cache: the gate's compile has make-selftest.sh's own, so neither step is the test's.
+# lit's private module cache: the gate's compile names none, so neither step is the test's.
 cl test/Interpreter/SDK/Kit.swift '-module-name
 main'
 cl test/Interpreter/SDK/KitBuilt.swift '-module-name

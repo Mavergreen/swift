@@ -7,6 +7,9 @@
 #   <layer>-<name>-v<n>; a test with one variant has no numbered file; the support dylibs and modules land in
 #   lib/ and modules/; a variant whose RUN step pipes to FileCheck also has <path>.check (<path>.<n>.check),
 #   upstream-tests.py check-line's output, and one that does not has none; a list that does not match the tree stages nothing.
+#   A list whose leading comment lines hold `# selftest: needs the SDK view`, as tests/upstream/appkit.list's do,
+#   stages upstream/<layer>/needs-the-SDK-view beside its tests, which make-selftest.sh's SWIFTC= mode reads; a
+#   marker past the leading comments is no marker.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -50,6 +53,16 @@ for m in SwiftPrivate StdlibUnittest; do
   [ -f "$O/lib/libswift$m.dylib" ] && [ -d "$O/modules/$m.swiftmodule" ] || fail "no $m in lib/ or modules/: $(find "$O")"
 done
 grep -q 'and 3 upstream tests (5 builds)' "$T/log" || fail "did not count the tests and their builds: $(cat "$T/log")"
+[ ! -e "$O/upstream/concurrency/needs-the-SDK-view" ] || fail "a list without the marker staged needs-the-SDK-view"
+
+echo "-- a list marked as needing the SDK view stages its layer's marker"
+mkdir -p "$T/lists3" "$T/lists4"
+{ echo '# a list'; echo '# selftest: needs the SDK view'; cat "$T/lists/concurrency.list"; } > "$T/lists3/concurrency.list"
+sh "$REPO/scripts/stage-selftest-support.sh" "$SB" "$R" "$T/lists3" "$T/out3" > "$T/log" 2>&1 || fail "staging a marked list failed: $(cat "$T/log")"
+[ -f "$T/out3/upstream/concurrency/needs-the-SDK-view" ] || fail "a marked list staged no needs-the-SDK-view: $(find "$T/out3/upstream" -maxdepth 2)"
+{ cat "$T/lists/concurrency.list"; echo '# selftest: needs the SDK view'; } > "$T/lists4/concurrency.list"
+sh "$REPO/scripts/stage-selftest-support.sh" "$SB" "$R" "$T/lists4" "$T/out4" > "$T/log" 2>&1 || fail "staging failed: $(cat "$T/log")"
+[ ! -e "$T/out4/upstream/concurrency/needs-the-SDK-view" ] || fail "a marker past the leading comments staged needs-the-SDK-view"
 
 echo "-- a list that does not match the tree stages nothing"
 sed '/One.swift/d' "$T/lists/concurrency.list" > "$T/l2" && mkdir -p "$T/lists2" && mv "$T/l2" "$T/lists2/concurrency.list"

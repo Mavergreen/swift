@@ -43,7 +43,9 @@
 #                          10.15 and up would build a program for the OS's runtime, not this one), and
 #                          %import-libdispatch, empty on Darwin (lit gives it a value only for
 #                          swift-corelibs-libdispatch). lit's private module cache, %empty-directory(%t/cache)
-#                          and -module-cache-path %t/cache, is dropped: make-selftest.sh compiles with its own. Beside an executable step it passes over a
+#                          and -module-cache-path %t/cache, is dropped (either alone too): the gate names no
+#                          cache; make-selftest.sh's default mode compiles with a fresh one of its own, SWIFTC=
+#                          mode with its compiler's default. Beside an executable step it passes over a
 #                          %target-typecheck-verify-swift step: that runs no code, only the compiler's
 #                          diagnostics on the build host, which no 10.9 run can add to. It refuses,
 #                          saying why, anything else: another substitution,
@@ -193,7 +195,7 @@ VALUED_FLAGS = {   # flag -> what its value must match
 
 def translate(words, abi):
     sub, words = [], list(words)
-    # lit's private module cache: the gate's compile has make-selftest.sh's own (see the usage).
+    # lit's private module cache: the gate's compile names none (see the usage).
     while "-module-cache-path" in words:
         i = words.index("-module-cache-path")
         if i + 1 >= len(words) or words[i + 1] != "%t/cache":
