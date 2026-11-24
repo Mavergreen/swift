@@ -10,8 +10,11 @@
 #   native toolchain, beside its installed runtime), runs it; compiles and links a program that imports Foundation
 #   and calls what only the SDK view the Foundation overlays were built with declares (attributesOfItem(atPath:)'s
 #   FileAttributeKey, NSURL's host property, Notification.Name), which its swiftc applies itself and which loads
-#   libswiftFoundation, and on 10.9 runs it; refuses a view in its cache made for another stamp, naming the
-#   stamp and the view to delete; links Recaulk (lib/recaulk, pins.env's
+#   libswiftFoundation, and on 10.9 runs it; compiles and links a program that imports Cocoa and calls what only
+#   the AppKit view the AppKit overlay was built with declares (NSGraphicsContext.current, NSFontManager.shared),
+#   which its swiftc applies too, one view layered on the Foundation one, and which loads libswiftAppKit for
+#   NSRect.fill(), and on 10.9 runs it; refuses a view in its cache made for another stamp, naming the
+#   swift-appkit stamp, AppKit and the view to delete; links Recaulk (lib/recaulk, pins.env's
 #   RECAULK_VERSION) into a program and a dylib, each defining Recaulk's fma, fmal and truncl, hidden,
 #   the program still taking puts and malloc from libSystem, while -c compiles alone; then builds the gate corpus through
 #   make-selftest.sh's SWIFTC= mode, and its clang links C that uses @available (its builtins archive is
@@ -123,6 +126,34 @@ if [ "$HOST" = x86_64 ]; then
   [ "$out" = "foundation ok" ] || fail "the Foundation program printed '$out', not 'foundation ok'"
 fi
 
+# spec: "The overlays" -- the AppKit overlay was built against the swift-appkit view, which carries swift-foundation's
+#       recipes too; the wrapper gives every program that one view.
+# platform: the 10.9 headers carry no nullability, so availableFontFamilies imports as implicitly unwrapped.
+echo "-- its swiftc compiles and links a program that imports Cocoa, through the AppKit overlay's SDK view"
+cat > "$T/appkit.swift" <<'F'
+import Cocoa
+let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1, pixelsHigh: 1, bitsPerSample: 8, samplesPerPixel: 4,
+                           hasAlpha: true, isPlanar: false, colorSpaceName: NSDeviceRGBColorSpace, bytesPerRow: 0,
+                           bitsPerPixel: 32)!
+NSGraphicsContext.saveGraphicsState()
+NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+NSColor(deviceRed: 1, green: 0, blue: 0, alpha: 1).set()
+NSRect(x: 0, y: 0, width: 1, height: 1).fill()
+NSGraphicsContext.current?.flushGraphics()
+NSGraphicsContext.restoreGraphicsState()
+let red = rep.bitmapData()![0] == 255
+let families = NSFontManager.shared.availableFontFamilies ?? []
+print(red && !families.isEmpty ? "appkit ok" : "appkit FAILED")
+F
+"$COPY" "$T/appkit.swift" -o "$T/appkit" || fail "its swiftc could not compile and link a program that imports Cocoa"
+"$OTOOL" -L "$T/appkit" | grep -q '@rpath/libswiftAppKit\.dylib' || fail "$T/appkit does not load @rpath/libswiftAppKit.dylib"
+p="$(plat "$T/appkit")"
+[ "$p" = "10.9 10.9" ] || fail "the AppKit program records minOS and SDK '$p', not '10.9 10.9'"
+if [ "$HOST" = x86_64 ]; then
+  out="$("$T/appkit")" || fail "the AppKit program failed on this 10.9, with the installed runtime: $out"
+  [ "$out" = "appkit ok" ] || fail "the AppKit program printed '$out', not 'appkit ok'"
+fi
+
 echo "-- its swiftc refuses an SDK view in its cache made for another stamp, naming the view to delete"
 # A cache of this run's own, so the user's is never touched: the view is made there, then its stamp.json is
 # changed as another toolchain's or profile's would differ.
@@ -134,7 +165,8 @@ sed 's/"profile":"[^"]*"/"profile":"another"/' "$VIEW/stamp.json" > "$T/stamp.js
 rc=0; HOME="$T/home" "$COPY" -typecheck "$T/hello.swift" > "$T/out" 2> "$T/err" || rc=$?
 [ "$rc" != 0 ] || fail "its swiftc compiled against a view made for another stamp"
 grep -q "delete $VIEW" "$T/err" || fail "the refusal does not name the view to delete: $(cat "$T/err")"
-grep -q "lib/swift/sdk-view/swift-foundation.stamp" "$T/err" || fail "the refusal does not name the stamp: $(cat "$T/err")"
+grep -q "lib/swift/sdk-view/swift-appkit.stamp" "$T/err" && grep -qw AppKit "$T/err" \
+  || fail "the refusal does not name the swift-appkit stamp and AppKit: $(cat "$T/err")"
 
 echo "-- it links Recaulk's archive, pins.env's release, into every program and dylib"
 . "$REPO/pins.env"

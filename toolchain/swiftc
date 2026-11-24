@@ -6,7 +6,8 @@
 #          (target, SDK, linker, runtime location). Your arguments follow the defaults, so yours win
 #          wherever the driver takes the last value. The SDK is SDKROOT, or the one fetch_sdk.sh fetches,
 #          seen as the toolchain's overlays were built against it: the SDK view lib/swift/sdk-view's
-#          recaulk-materialize makes from it once, in ~/Library/Caches/mavergreen-swift/sdk-view.
+#          recaulk-materialize makes from it once (Recaulk's swift-appkit profile, layered on swift-foundation), in
+#          ~/Library/Caches/mavergreen-swift/sdk-view, held to both stamps staged beside the tool.
 set -e
 self="$0"
 # platform: 10.9's readlink has no -f, so a linked swiftc (the family link farm's, or one in
@@ -30,18 +31,26 @@ fi
 SRC="$(CDPATH= cd -P -- "$SDK" && pwd -P)" || { echo "swiftc: could not resolve the SDK '$SDK'" >&2; exit 1; }
 IMPORTER="$PREFIX/lib/swift/recaulk-importer"
 [ -d "$IMPORTER" ] || { echo "swiftc: no $IMPORTER -- this toolchain's Recaulk declarations are missing" >&2; exit 1; }
-# spec: "The overlays" -- every program sees the SDK the overlays were built against: Recaulk's profile of this
-#       name, materialized from the user's own SDK by the toolchain's copy of recaulk-materialize and its data
-#       (lib/swift/sdk-view; never an installed Recaulk), and held to the stamp staged beside them.
-SV="$PREFIX/lib/swift/sdk-view"; PROFILE=swift-foundation; STAMPF="$SV/$PROFILE.stamp"
+# spec: "The overlays" -- every program sees the SDK the overlays were built against: one view, Recaulk's swift-appkit
+#       profile (the AppKit overlay's), whose base is swift-foundation (every other overlay's), which the tool checks
+#       it carries whole, so the larger view shows each smaller one's headers unchanged. It is materialized from the
+#       user's own SDK by the toolchain's copy of recaulk-materialize and its data (lib/swift/sdk-view; never an
+#       installed Recaulk), and held to the two stamps staged beside them.
+SV="$PREFIX/lib/swift/sdk-view"; PROFILE=swift-appkit; BASE=swift-foundation
 MAT="$SV/bin/recaulk-materialize"
-# mat <argument>... -- the tool, always given this toolchain's profile and data, by absolute paths.
-mat() { "$MAT" "$@" --profile "$PROFILE" --recipes "$SV/share/sdk-metadata/recipes.json" --profiles "$SV/share/sdk-metadata/profiles.json"; }
-for f in "$MAT" "$STAMPF" "$SV/share/sdk-metadata/recipes.json" "$SV/share/sdk-metadata/profiles.json"; do
+# mat <profile> <argument>... -- the tool, always given this toolchain's data, by absolute paths.
+mat() { _p="$1"; shift; "$MAT" "$@" --profile "$_p" --recipes "$SV/share/sdk-metadata/recipes.json" --profiles "$SV/share/sdk-metadata/profiles.json"; }
+for f in "$MAT" "$SV/$BASE.stamp" "$SV/$PROFILE.stamp" "$SV/share/sdk-metadata/recipes.json" "$SV/share/sdk-metadata/profiles.json"; do
   [ -s "$f" ] || { echo "swiftc: no $f -- this toolchain's SDK view is incomplete; reinstall the toolchain" >&2; exit 1; }
 done
 [ -x "$MAT" ] || { echo "swiftc: $MAT is not executable -- reinstall the toolchain" >&2; exit 1; }
-STAMP="$(cat "$STAMPF")"
+BASE_STAMP="$(cat "$SV/$BASE.stamp")"; STAMP="$(cat "$SV/$PROFILE.stamp")"
+# breaks <profile> -- the overlays compiled against that profile's view (modules.txt: `<module> <profile>...`), the
+# ones a view of another stamp would break.
+breaks() {
+  _m="$(awk -v p="$1" '{ for (i = 2; i <= NF; i++) if ($i == p) { printf "%s%s", s, $1; s = ", "; break } }' "$SV/modules.txt" 2>/dev/null)" || _m=""
+  echo "${_m:-the modules built against it}"
+}
 # platform: the cache is under $HOME; where there is no HOME, or it is no directory or is not writable (a sandboxed
 #           build, a read-only home), under ${TMPDIR:-/tmp}/mavergreen-swift-<uid>, mode 700 and ours, so another
 #           user cannot plant a view or a YAML there. Nothing is written into the toolchain, which may be read-only.
@@ -54,29 +63,38 @@ else
   if mkdir -m 700 -p "$_d" 2>/dev/null && [ -O "$_d" ] && mkdir -p "$_d/sdk-view" 2>/dev/null && [ -w "$_d/sdk-view" ]; then CACHE="$_d"; fi
 fi
 [ -n "$CACHE" ] || { echo "swiftc: could not write the SDK view or the importer's overlay under \$HOME/Library/Caches or ${TMPDIR:-/tmp}" >&2; exit 1; }
-# One view per stamp and SDK: its directory is the SHA-256 of the stamp's line and the SDK's real path (Recaulk's
-# cache key). platform: 10.9 has no shasum without perl, but has openssl.
-KEY="$(printf '%s\n%s\n' "$STAMP" "$SRC" | openssl dgst -sha256 2>/dev/null | awk '{ print $NF }')"
+# One view per (both stamps, SDK, toolchain): its directory is the SHA-256 of the two stamps' lines, the SDK's real
+# path and this toolchain's prefix. platform: 10.9 has no shasum without perl, but has openssl.
+KEY="$(printf '%s\n%s\n%s\n%s\n' "$BASE_STAMP" "$STAMP" "$SRC" "$PREFIX" | openssl dgst -sha256 2>/dev/null | awk '{ print $NF }')"
 case "$KEY" in *[!0-9a-f]*|'') KEY="" ;; esac
 [ "${#KEY}" -eq 64 ] || { echo "swiftc: openssl could not hash the SDK view's key" >&2; exit 1; }
 VIEW="$CACHE/sdk-view/$KEY"
 if [ -e "$VIEW" ]; then
-  # A complete view costs the tool one read of its stamp.json; one made for another stamp or SDK is refused.
-  mat --sdk "$SRC" --out "$VIEW" >&2 \
-    || { echo "swiftc: the SDK view $VIEW is not the one this toolchain's stamp names ($STAMPF): delete $VIEW and compile again" >&2; exit 1; }
+  # A hit runs no tool. The view reports its stamp in stamp.json, Recaulk's stamp of the profile it was made with,
+  # which, less its release (after the format) and what follows the recipes' digest (the SDK and the files), is the
+  # --print-stamp line staged as swift-appkit.stamp. The swift-foundation stamp is in the view's key, and was
+  # checked against the tool when the view was made; swift-appkit's digest covers its base's recipes too.
+  _got="$(sed -e 's/"recaulk":"[^"]*",//' -e 's/\("recipes":"[0-9a-f]*"\).*/\1}/' "$VIEW/stamp.json" 2>/dev/null)" || _got=""
+  [ "$_got" = "$STAMP" ] || {
+    echo "swiftc: the SDK view $VIEW is not the one this toolchain's $PROFILE stamp names ($SV/$PROFILE.stamp), and would break $(breaks "$PROFILE"): delete $VIEW and compile again" >&2
+    exit 1; }
 else
-  # The tool and its data must print the stamp this toolchain was staged with; then it builds the view beside
-  # VIEW and renames it into place, so two first compiles never see half of one.
-  [ "$(mat --print-stamp)" = "$STAMP" ] \
-    || { echo "swiftc: $MAT and its data do not print this toolchain's stamp ($STAMPF) -- reinstall the toolchain" >&2; exit 1; }
-  mat --sdk "$SRC" --out "$VIEW" >&2 || { echo "swiftc: could not make the SDK view of $SRC in $VIEW (above)" >&2; exit 1; }
+  # The tool and its data must print both stamps this toolchain was staged with, the base's first; then it builds
+  # the view beside VIEW and renames it into place, so two first compiles never see half of one.
+  for _p in "$BASE" "$PROFILE"; do
+    [ "$(mat "$_p" --print-stamp)" = "$(cat "$SV/$_p.stamp")" ] || {
+      echo "swiftc: $MAT and its data do not print this toolchain's $_p stamp ($SV/$_p.stamp), so its view would break $(breaks "$_p") -- reinstall the toolchain" >&2
+      exit 1; }
+  done
+  mat "$PROFILE" --sdk "$SRC" --out "$VIEW" >&2 || { echo "swiftc: could not make the SDK view of $SRC in $VIEW (above)" >&2; exit 1; }
 fi
 VSDK="$VIEW/sdk/MacOSX10.9.sdk"
 [ -d "$VSDK" ] && [ -f "$VIEW/overlay.json" ] || { echo "swiftc: the SDK view $VIEW has no sdk/MacOSX10.9.sdk or overlay.json: delete $VIEW and compile again" >&2; exit 1; }
 # spec: INGREDIENTS.md "Recaulk in every program" -- the importer reads Recaulk's dispatch declarations, not the
 #       SDK's alone, through a clang VFS overlay (lib.sh's recaulk_vfs_yaml, whose lines these are: this
 #       script cannot source lib.sh once installed). Its roots are the view's SDK path, so the YAML is
-#       written for each view. recaulk_vfs_yaml <sdk> <importer> <out.yaml>
+#       written for each view. The driver gets it before the view's overlay.json, the order make-selftest.sh
+#       gives them in. recaulk_vfs_yaml <sdk> <importer> <out.yaml>
 recaulk_vfs_yaml() {
   case "$1$2" in *\'*|*'
 '*) echo "swiftc: a quote or newline in '$1' or '$2' cannot be written to a YAML string" >&2; return 1 ;; esac

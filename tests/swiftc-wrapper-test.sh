@@ -9,15 +9,20 @@
 #   program and dylib swiftc links defines the Recaulk fixes and back-fills it uses; leave a line without
 #   -lSystem as it was; and refuse to link without the archive, or a line with a response file (@file),
 #   which could hide the -lSystem.
-#   The driver reads the SDK through the view the overlays were built against: -sdk its sdk/MacOSX10.9.sdk and
-#   -Xcc -ivfsoverlay its overlay.json, which the toolchain's lib/swift/sdk-view/bin/recaulk-materialize makes,
-#   given that directory's recipes.json and profiles.json by absolute path, in the per-user cache's
-#   sdk-view/<sha256 of the toolchain's swift-foundation.stamp and the SDK's real path> -- once: a miss first
-#   checks that the tool prints that stamp, a hit lets the tool check the view's. A view of another stamp, a
-#   tool of another stamp, a view the tool cannot make, or a toolchain without the stamp is refused before the
-#   driver runs, the first naming the stamp and the view to delete. The tool is given the plain SDK by its real
-#   path (it writes the view's SDKSettings.json itself). Before the view's overlay the driver is given the importer's view
-#   of Recaulk's dispatch declarations: -Xcc -ivfsoverlay with a YAML that names the view's SDK and the
+#   The driver reads the SDK through the view the overlays were built against, one for all of them: Recaulk's
+#   swift-appkit profile, layered on swift-foundation (its base, which the tool checks it carries), as one view:
+#   -sdk its sdk/MacOSX10.9.sdk and -Xcc -ivfsoverlay its overlay.json, which the toolchain's
+#   lib/swift/sdk-view/bin/recaulk-materialize makes in one call (--profile swift-appkit), given that directory's
+#   recipes.json and profiles.json by absolute path, in the per-user cache's sdk-view/<sha256 of the toolchain's
+#   swift-foundation.stamp, its swift-appkit.stamp, the SDK's real path and the toolchain's prefix>. A miss first
+#   checks that the tool prints both staged stamps; a hit calls no tool, and holds the view's stamp.json (Recaulk's
+#   stamp of the swift-appkit view) to the staged swift-appkit stamp. Either stamp's mismatch is refused before the
+#   driver runs, naming the stamp and the modules (lib/swift/sdk-view/modules.txt) it would break: a
+#   swift-foundation mismatch names Foundation, a swift-appkit one AppKit, and a view's names the view to delete.
+#   A tool that cannot make the view, or a toolchain without a stamp, is refused too. The tool is given the plain
+#   SDK by its real path (it writes the view's SDKSettings.json itself). Before the view's overlay the driver is given the importer's view
+#   of Recaulk's dispatch declarations, the order make-selftest.sh gives them in: -Xcc -ivfsoverlay with a YAML that
+#   names the view's SDK and the
 #   toolchain's lib/swift/recaulk-importer, byte for byte the YAML lib.sh's recaulk_vfs_yaml writes, kept in
 #   the cache beside the views, written whole (atomically) before the driver replaces the shell, so no
 #   temporary file is left behind, whether the exec succeeds or fails; a toolchain without the importer's
@@ -51,10 +56,11 @@ echo "\${MAVERICKS_SDK_SETTINGS_JSON:-unset}" > "$T/fetched"
 [ -f "$T/fetch-empty" ] && exit 0
 echo "$T/fake-sdk"
 EOF
-# A recaulk-materialize as Recaulk's answers: --print-stamp prints the stamp (the file $T/tool-stamp, which a case
-# changes to make the tool disagree with the staged one); --sdk S --out O makes O (sdk/MacOSX10.9.sdk, overlay.json
-# and stamp.json, the stamp and S), or, for an O that exists, exits 0 if its stamp.json is that and 1 if not.
-# Each run's arguments go to $T/mat.log, one run a line; $T/mat-fails makes a materialization fail.
+# A recaulk-materialize as Recaulk's answers: --print-stamp --profile P prints P's stamp (the file $T/tool-stamp-P,
+# which a case changes to make the tool disagree with the staged one); --sdk S --out O --profile swift-appkit makes O
+# (sdk/MacOSX10.9.sdk, overlay.json and stamp.json: swift-appkit's stamp with Recaulk's release after its format,
+# and S after its recipes, as Recaulk writes it), or, for an O that exists, exits 0 if its stamp.json is that and 1
+# if not. Each run's arguments go to $T/mat.log, one run a line; $T/mat-fails makes a materialization fail.
 cat > "$P/lib/swift/sdk-view/bin/recaulk-materialize" <<EOF
 #!/bin/sh
 echo "\$*" >> "$T/mat.log"
@@ -63,9 +69,10 @@ while [ \$# -gt 0 ]; do case "\$1" in
   --print-stamp) ps=1; shift ;; --sdk) sdk="\$2"; shift 2 ;; --out) out="\$2"; shift 2 ;;
   --profile) prof="\$2"; shift 2 ;; --recipes) rec="\$2"; shift 2 ;; --profiles) pro="\$2"; shift 2 ;;
   *) echo "recaulk-materialize: \$1?" >&2; exit 2 ;; esac; done
-case "\$prof:\$rec:\$pro" in swift-foundation:/*/recipes.json:/*/profiles.json) ;; *) echo "recaulk-materialize: usage" >&2; exit 2 ;; esac
-if [ -n "\$ps" ]; then cat "$T/tool-stamp"; exit 0; fi
-want="\$(cat "$T/tool-stamp") \$sdk"
+case "\$prof:\$rec:\$pro" in swift-foundation:/*/recipes.json:/*/profiles.json|swift-appkit:/*/recipes.json:/*/profiles.json) ;;
+  *) echo "recaulk-materialize: usage" >&2; exit 2 ;; esac
+if [ -n "\$ps" ]; then cat "$T/tool-stamp-\$prof"; exit 0; fi
+want="\$(sed -e 's/"format":1,/&"recaulk":"20261124.4",/' -e 's/}\$//' "$T/tool-stamp-\$prof"),\"sdk\":\"\$sdk\",\"files\":{}}"
 if [ -e "\$out" ]; then
   [ "\$(cat "\$out/stamp.json")" = "\$want" ] && exit 0
   echo "recaulk-materialize: --out \$out holds a tree made for another stamp" >&2; exit 1
@@ -73,12 +80,19 @@ fi
 [ ! -f "$T/mat-fails" ] || { echo "recaulk-materialize: recipe x does not apply" >&2; exit 1; }
 mkdir -p "\$out/sdk/MacOSX10.9.sdk" && echo '{}' > "\$out/overlay.json" && echo "\$want" > "\$out/stamp.json"
 EOF
-echo '{"profile":"swift-foundation","ids":["a-v1"]}' > "$T/tool-stamp"
-cp "$T/tool-stamp" "$P/lib/swift/sdk-view/swift-foundation.stamp"
+H64a=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; H64b=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+echo '{"schema":1,"format":1,"profile":"swift-foundation","ids":["a-v1"],"recipes":"'$H64a'"}' > "$T/tool-stamp-swift-foundation"
+echo '{"schema":1,"format":1,"profile":"swift-appkit","ids":["a-v1","k-v1"],"recipes":"'$H64b'"}' > "$T/tool-stamp-swift-appkit"
+cp "$T/tool-stamp-swift-foundation" "$P/lib/swift/sdk-view/swift-foundation.stamp"
+cp "$T/tool-stamp-swift-appkit" "$P/lib/swift/sdk-view/swift-appkit.stamp"
+# stage-toolchain.sh's modules.txt: each overlay, and the profiles of the views it was compiled against.
+printf '%s\n' "AppKit swift-foundation swift-appkit" "CoreFoundation swift-foundation" "Foundation swift-foundation" \
+  > "$P/lib/swift/sdk-view/modules.txt"
 echo '{}' > "$P/lib/swift/sdk-view/share/sdk-metadata/recipes.json"; echo '{}' > "$P/lib/swift/sdk-view/share/sdk-metadata/profiles.json"
 chmod +x "$P/bin/"* "$P/lib/swift/sdk-view/bin/recaulk-materialize"
-# The view's key: sha256 of the stamp line and the SDK's real path, a line each.
-sha() { printf '%s\n%s\n' "$(cat "$P/lib/swift/sdk-view/swift-foundation.stamp")" "$1" | shasum -a 256 | awk '{ print $1 }'; }
+# The view's key: sha256 of the two stamps, the SDK's real path and the toolchain's prefix, a line each.
+sha() { printf '%s\n%s\n%s\n%s\n' "$(cat "$P/lib/swift/sdk-view/swift-foundation.stamp")" \
+  "$(cat "$P/lib/swift/sdk-view/swift-appkit.stamp")" "$1" "$P" | shasum -a 256 | awk '{ print $1 }'; }
 # What the driver was handed: the value after the first <flag>, past a -Xcc (the frontend's flags come as pairs).
 argv_after() { awk -v f="$1" 'prev == f && $0 != "-Xcc" { print; exit } $0 != "-Xcc" { prev = $0 }'; }
 # The toolchain is read-only, as an installed one may be: the view and YAML are written in the cache, never there.
@@ -123,48 +137,93 @@ $want"
 # The view brings its own SDKSettings.json, so the plain SDK is fetched.
 [ "$(cat "$T/fetched")" = unset ] || fail "fetched the SDK with MAVERICKS_SDK_SETTINGS_JSON=$(cat "$T/fetched"), not unset"
 
-echo "-- the SDK view: made once per stamp and SDK by the toolchain's tool, with its data, and held to the stamp"
+echo "-- layeredView: one view, the swift-appkit profile layered on swift-foundation, made in one call, both stamps checked"
 SV="$P/lib/swift/sdk-view"
-[ "$(sed -n 1p "$T/mat.log")" = "--print-stamp --profile swift-foundation --recipes $SV/share/sdk-metadata/recipes.json --profiles $SV/share/sdk-metadata/profiles.json" ] \
-  || fail "a miss did not first ask the tool for its stamp, with the toolchain's data: $(cat "$T/mat.log")"
-[ "$(sed -n 2p "$T/mat.log")" = "--sdk $T/fake-sdk --out $VIEW --profile swift-foundation --recipes $SV/share/sdk-metadata/recipes.json --profiles $SV/share/sdk-metadata/profiles.json" ] \
-  || fail "the view was not made from the SDK into $VIEW with the toolchain's data: $(cat "$T/mat.log")"
-[ -f "$VIEW/stamp.json" ] || fail "no view at $VIEW"
+DATA="--recipes $SV/share/sdk-metadata/recipes.json --profiles $SV/share/sdk-metadata/profiles.json"
+[ "$(cat "$T/mat.log")" = "--print-stamp --profile swift-foundation $DATA
+--print-stamp --profile swift-appkit $DATA
+--sdk $T/fake-sdk --out $VIEW --profile swift-appkit $DATA" ] \
+  || fail "a miss did not ask the tool for both stamps, then make the swift-appkit view from the SDK into $VIEW, with the toolchain's data: $(cat "$T/mat.log")"
+grep -qF '"profile":"swift-appkit","ids":["a-v1","k-v1"]' "$VIEW/stamp.json" || fail "the view is not the swift-appkit one: $(cat "$VIEW/stamp.json")"
+# Its overlay.json comes last, after the importer's (the argv above): make-selftest.sh's order.
+[ "$(printf '%s\n' "$out" | grep -c -x -- -ivfsoverlay)" = 2 ] || fail "the driver was not given exactly two overlays: $out"
+
+echo "-- cacheReused: a second run calls no tool, and gets the same view"
 : > "$T/mat.log"
 "$P/bin/swiftc" foo.swift | argv_after -sdk | grep -qxF "$VIEW/sdk/MacOSX10.9.sdk" || fail "a second run named another view"
-[ "$(wc -l < "$T/mat.log" | tr -d ' ')" = 1 ] && grep -q "^--sdk $T/fake-sdk --out $VIEW " "$T/mat.log" \
-  || fail "a second run did not take the tool's one-read path: $(cat "$T/mat.log")"
+[ ! -s "$T/mat.log" ] || fail "a second run called the tool: $(cat "$T/mat.log")"
 # The SDK is handed to the tool as it is, by its real path: a link to it gets its view, and nothing else is resolved.
 ln -s "$T/fake-sdk" "$T/sdk-link"; : > "$T/mat.log"
 SDKROOT="$T/sdk-link" "$P/bin/swiftc" foo.swift | argv_after -sdk | grep -qxF "$VIEW/sdk/MacOSX10.9.sdk" \
   || fail "a link to the SDK did not get its view"
+[ ! -s "$T/mat.log" ] || fail "a link to the SDK's view called the tool: $(cat "$T/mat.log")"
+mv "$VIEW" "$T/view-away"
+SDKROOT="$T/sdk-link" "$P/bin/swiftc" foo.swift > /dev/null || fail "a link to the SDK could not make its view"
 grep -q "^--sdk $T/fake-sdk --out $VIEW " "$T/mat.log" || fail "the tool was not given the SDK's real path: $(cat "$T/mat.log")"
-# A stamp mismatch inside the cache: refused before the driver, naming the stamp and the view to delete.
-echo "another" > "$VIEW/stamp.json"; rm -f "$T/frontend-ran"; rc=0
+rm -rf "$VIEW"; mv "$T/view-away" "$VIEW"
+# Another toolchain prefix (a copy) has its own view: the prefix is part of the key.
+chmod -R u+w "$P"; cp -R "$P" "$T/mg/copy"; chmod -R a-w "$P" "$T/mg/copy"
+"$T/mg/copy/bin/swiftc" foo.swift > "$T/out" || fail "a copied toolchain could not compile"
+cv="$(argv_after -sdk < "$T/out")"; cv="${cv%/sdk/MacOSX10.9.sdk}"
+[ -f "$cv/stamp.json" ] && [ "$cv" != "$VIEW" ] || fail "a copied toolchain shared the first's view ($cv)"
+rm -rf "$cv" "$(argv_after -ivfsoverlay < "$T/out")"
+
+echo "-- appkitStampMismatch: a view in the cache whose stamp is not swift-appkit's is refused, naming AppKit"
+cp "$VIEW/stamp.json" "$T/stamp-away"
+sed 's/"k-v1"/"k-v2"/' "$T/stamp-away" > "$VIEW/stamp.json"; rm -f "$T/frontend-ran"; rc=0
 "$P/bin/swiftc" x.swift > "$T/out" 2> "$T/err" || rc=$?
-[ "$rc" != 0 ] && [ ! -f "$T/frontend-ran" ] || fail "ran the driver over a view made for another stamp"
-grep -qF "delete $VIEW" "$T/err" && grep -qF "$SV/swift-foundation.stamp" "$T/err" \
-  || fail "a mismatched view was not explained, naming the stamp and the view to delete: $(cat "$T/err")"
+[ "$rc" = 1 ] && [ ! -f "$T/frontend-ran" ] || fail "ran the driver over a view made for another swift-appkit stamp (rc $rc)"
+grep -qF "delete $VIEW" "$T/err" && grep -qF "$SV/swift-appkit.stamp" "$T/err" && grep -qw swift-appkit "$T/err" \
+  && grep -qw AppKit "$T/err" || fail "a mismatched view was not explained, naming swift-appkit, AppKit and the view to delete: $(cat "$T/err")"
+! grep -qw Foundation "$T/err" || fail "a swift-appkit mismatch named Foundation, which it does not break: $(cat "$T/err")"
+# A view of the swift-foundation profile alone is not the layered view either.
+sed 's/"profile":"swift-appkit"/"profile":"swift-foundation"/' "$T/stamp-away" > "$VIEW/stamp.json"; rc=0
+"$P/bin/swiftc" x.swift > "$T/out" 2> "$T/err" || rc=$?
+[ "$rc" = 1 ] && grep -qF "delete $VIEW" "$T/err" || fail "a swift-foundation view stood in for the swift-appkit one: $(cat "$T/err")"
+cp "$T/stamp-away" "$VIEW/stamp.json"
 rm -rf "$VIEW"
-# A tool whose stamp is not the staged one (its data changed under it): refused, before any view is made.
-echo '{"profile":"swift-foundation","ids":["b-v1"]}' > "$T/tool-stamp"; rm -f "$T/frontend-ran"; rc=0
+# A tool whose swift-appkit stamp is not the staged one (its data changed under it): refused, before any view.
+cp "$T/tool-stamp-swift-appkit" "$T/stamp-away"
+sed 's/"k-v1"/"k-v2"/' "$T/stamp-away" > "$T/tool-stamp-swift-appkit"; rm -f "$T/frontend-ran"; rc=0
 "$P/bin/swiftc" x.swift > "$T/out" 2> "$T/err" || rc=$?
-[ "$rc" != 0 ] && [ ! -f "$T/frontend-ran" ] && [ ! -e "$VIEW" ] || fail "made a view with a tool whose stamp is not the staged one"
-grep -qF "reinstall" "$T/err" || fail "a tool of another stamp was not explained: $(cat "$T/err")"
-cp "$SV/swift-foundation.stamp" "$T/tool-stamp"
-# A view the tool cannot make: refused, before the driver.
+[ "$rc" = 1 ] && [ ! -f "$T/frontend-ran" ] && [ ! -e "$VIEW" ] || fail "made a view with a tool whose swift-appkit stamp is not the staged one"
+grep -qF "$SV/swift-appkit.stamp" "$T/err" && grep -qw AppKit "$T/err" && grep -qF reinstall "$T/err" \
+  || fail "a tool of another swift-appkit stamp was not explained, naming the stamp and AppKit: $(cat "$T/err")"
+cp "$T/stamp-away" "$T/tool-stamp-swift-appkit"
+
+echo "-- foundationStampMismatch: a swift-foundation stamp the tool does not print is refused, naming Foundation"
+cp "$T/tool-stamp-swift-foundation" "$T/stamp-away"
+sed 's/"a-v1"/"a-v2"/' "$T/stamp-away" > "$T/tool-stamp-swift-foundation"; rm -f "$T/frontend-ran"; : > "$T/mat.log"; rc=0
+"$P/bin/swiftc" x.swift > "$T/out" 2> "$T/err" || rc=$?
+[ "$rc" = 1 ] && [ ! -f "$T/frontend-ran" ] && [ ! -e "$VIEW" ] || fail "made a view with a tool whose swift-foundation stamp is not the staged one (rc $rc)"
+grep -qF "$SV/swift-foundation.stamp" "$T/err" && grep -qw swift-foundation "$T/err" && grep -qw Foundation "$T/err" \
+  && grep -qw CoreFoundation "$T/err" && grep -qw AppKit "$T/err" \
+  || fail "a swift-foundation mismatch was not explained, naming the stamp and every module built against it: $(cat "$T/err")"
+! grep -q -- "--sdk" "$T/mat.log" || fail "a swift-foundation mismatch still made a view: $(cat "$T/mat.log")"
+cp "$T/stamp-away" "$T/tool-stamp-swift-foundation"
+# Without modules.txt (a toolchain staged without overlays) the refusal still names the stamp.
+chmod u+w "$SV"; mv "$SV/modules.txt" "$T/modules-away"
+sed 's/"a-v1"/"a-v2"/' "$T/stamp-away" > "$T/tool-stamp-swift-foundation"; rc=0
+"$P/bin/swiftc" x.swift > "$T/out" 2> "$T/err" || rc=$?
+[ "$rc" = 1 ] && grep -qF "$SV/swift-foundation.stamp" "$T/err" || fail "without modules.txt a mismatch was not explained: $(cat "$T/err")"
+cp "$T/stamp-away" "$T/tool-stamp-swift-foundation"; mv "$T/modules-away" "$SV/modules.txt"; chmod a-w "$SV"
+
+echo "-- a view the tool cannot make, or a toolchain without a stamp: refused, before the driver"
 : > "$T/mat-fails"; rm -f "$T/frontend-ran"; rc=0
 "$P/bin/swiftc" x.swift > "$T/out" 2> "$T/err" || rc=$?
 [ "$rc" != 0 ] && [ ! -f "$T/frontend-ran" ] || fail "ran the driver when the view could not be made"
 grep -q "recipe x does not apply" "$T/err" && grep -q "could not make the SDK view of $T/fake-sdk" "$T/err" \
   || fail "a failed view was not explained: $(cat "$T/err")"
 rm -f "$T/mat-fails"
-# A toolchain without the stamp: refused, before the driver.
-chmod u+w "$SV"; mv "$SV/swift-foundation.stamp" "$T/stamp-away"; rm -f "$T/frontend-ran"; rc=0
-"$P/bin/swiftc" x.swift > "$T/out" 2> "$T/err" || rc=$?
-[ "$rc" != 0 ] && [ ! -f "$T/frontend-ran" ] || fail "ran the driver without the toolchain's stamp"
-grep -qF "no $SV/swift-foundation.stamp" "$T/err" || fail "a missing stamp was not explained: $(cat "$T/err")"
-mv "$T/stamp-away" "$SV/swift-foundation.stamp"; chmod a-w "$SV"
+chmod u+w "$SV"
+for s in swift-foundation swift-appkit; do
+  mv "$SV/$s.stamp" "$T/stamp-away"; rm -f "$T/frontend-ran"; rc=0
+  "$P/bin/swiftc" x.swift > "$T/out" 2> "$T/err" || rc=$?
+  [ "$rc" != 0 ] && [ ! -f "$T/frontend-ran" ] || fail "ran the driver without the toolchain's $s stamp"
+  grep -qF "no $SV/$s.stamp" "$T/err" || fail "a missing $s stamp was not explained: $(cat "$T/err")"
+  mv "$T/stamp-away" "$SV/$s.stamp"
+done
+chmod a-w "$SV"
 # Deleting the view, as the refusal says, is the fix: the next compile makes it again.
 "$P/bin/swiftc" x.swift > /dev/null && [ -f "$VIEW/stamp.json" ] || fail "the next compile did not make the deleted view again"
 
