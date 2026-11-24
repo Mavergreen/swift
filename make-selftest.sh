@@ -14,13 +14,9 @@
 #          in neither mode, saying why (none is so marked today). A leading comment line
 #          `// selftest: needs the SDK view` marks a test that compiles only against the AppKit view (SDK_VIEW
 #          below), the swift-foundation view with AppKit's facts layered on it. The default mode builds it like
-#          any other. SWIFTC= mode, whose compiler applies only the swift-foundation view of its own, builds it only
-#          with SDK_VIEW set, through it (below), and otherwise leaves it out, saying
-#          `skipped: <name> (needs the SDK view, which SWIFTC= mode is given only by SDK_VIEW)`, and the same
-#          marker on any Swift file of an objc/<dir>/ caller (below) leaves out its six variants, one line apiece;
-#          after them, `skipped N tests that need the SDK view (SWIFTC= mode without SDK_VIEW)` counts every one
-#          left out so, upstream builds included. tests/toolchain-smoke-test.sh's corpus leaves the marked tests
-#          out so too, while the toolchain's own swiftc applies only the swift-foundation view.
+#          any other. SWIFTC= mode builds it like any other too: its compiler applies the AppKit view of its own.
+#          Given SDK_VIEW it builds the marked tests (and the Swift of a marked objc/<dir>/ caller, below) through
+#          that view instead.
 #          Two compilers:
 #            default          the swift.org toolchain build.sh expanded, for x86_64-apple-macosx10.9,
 #                             -no-stdlib-rpath and one rpath, $SWIFT_RUNTIME_PREFIX/lib/swift
@@ -37,8 +33,7 @@
 #                             which the swift.org compiler refuses (typed_throws_test,
 #                             parameter_packs_test, stdlib_availability_test); so, with SELFTEST_SUPPORT,
 #                             are upstream's concurrency tests, saying so: their async code for 10.9
-#                             needs patch 0003 too. SWIFTC= mode builds every test but those that need the
-#                             SDK view, without SDK_VIEW (above). RECAULK_IMPORTER=<dir>
+#                             needs patch 0003 too. SWIFTC= mode builds every test. RECAULK_IMPORTER=<dir>
 #                             (a toolchain's lib/swift/recaulk-importer) and APINOTES=<dir> (its
 #                             lib/swift/apinotes) give this compiler's importer what the toolchain's swiftc
 #                             gives it, as build-module.sh's options of those names do: the VFS overlay of
@@ -55,8 +50,8 @@
 #                             $WORK/overlays/sdk-view-appkit (the swift-appkit view, layered on the
 #                             swift-foundation view every other overlay was built with), or, when that is not
 #                             there, none: the bare 10.9 SDK (fetch_sdk.sh's, with SDKSettings.json), with a
-#                             warning naming it. SWIFTC= mode passes none but SDK_VIEW: that swiftc applies its
-#                             own swift-foundation view.
+#                             warning naming it. SWIFTC= mode passes none but SDK_VIEW (and then only to the tests
+#                             marked as needing the SDK view): that swiftc applies its own AppKit view.
 #                             Each run's module cache is its own, as the importer's is keyed on none of these.
 #            SWIFTC=<swiftc>  exactly `$SWIFTC -O|-Onone <file> -o <out>`: this repo's own toolchain,
 #                             on 10.9, whose defaults supply target, SDK and rpath. With SWIFT_RUNTIME_PREFIX
@@ -95,10 +90,9 @@
 #          one pair for both builds; and <dir>/lib, the test-support dylibs,
 #          is copied to the bundle's lib/, which that rpath reaches from upstream/bin/. A layer staged with
 #          upstream/<layer>/needs-the-SDK-view (its list's `# selftest: needs the SDK view`, as appkit.list's)
-#          imports what only the AppKit view declares as the overlays were built: SWIFTC= mode, whose compiler
-#          applies only the swift-foundation view of its own, builds it only with SDK_VIEW set, through it (as
-#          above), and otherwise leaves it out, one `skipped: upstream/bin/<name> (...)` line per build
-#          named; the default mode builds it through SDK_VIEW as every test. The support
+#          imports what only the AppKit view declares as the overlays were built: SWIFTC= mode builds it like any
+#          other layer, through SDK_VIEW when that is set (as above); the default mode builds it through SDK_VIEW
+#          as every test. The support
 #          modules are binary .swiftmodule files: the compiler here must be the release that built them.
 #          Env: MAVERICKS_BUILD_ROOT, SWIFT_WORK, TC (toolchain usr/), DIST (output dir), RECAULK_IMPORTER, SDK_VIEW,
 #          APINOTES,
@@ -262,7 +256,6 @@ upstream_tests() {
     _u_n="${_u_s##*/}"; printf '%s %s %s-%s%s %s %s\n' "$_u_a" "$_u_s" "${_u_r%%/*}" "${_u_n%.swift}" "$_u_v" "$_u_c" "$_u_k"
   done
 }
-VIEW_SKIPS=0   # what SWIFTC= mode without SDK_VIEW leaves out as needing the view, counted on the last line
 if [ -n "${SELFTEST_SUPPORT:-}" ]; then
   for d in lib modules upstream; do
     [ -d "$SELFTEST_SUPPORT/$d" ] || {
@@ -274,24 +267,6 @@ if [ -n "${SELFTEST_SUPPORT:-}" ]; then
     UPSTREAM="$(printf '%s\n' "$UPSTREAM" | grep -v '^[^ ]* [^ ]* concurrency-' || :)"
     echo "skipped: upstream's concurrency tests (they need this repo's compiler, not the swift.org one)" >&2
   fi
-  # A layer staged as needing the SDK view (stage-selftest-support.sh's needs-the-SDK-view) imports what only that
-  # view declares as the overlays were built; SWIFTC= mode's compiler applies only the swift-foundation view (see the usage).
-  if [ -n "${SWIFTC:-}" ] && [ -z "${SDK_VIEW:-}" ]; then
-    _nv_keep=""
-    while read -r _nv_a _nv_s _nv_n _nv_rest; do
-      [ -n "$_nv_a" ] || continue
-      _nv_l="${_nv_a#"$SELFTEST_SUPPORT/upstream/"}"
-      if [ -f "$SELFTEST_SUPPORT/upstream/${_nv_l%%/*}/needs-the-SDK-view" ]; then
-        echo "skipped: upstream/bin/$_nv_n (needs the SDK view, which SWIFTC= mode is given only by SDK_VIEW)" >&2; VIEW_SKIPS=$((VIEW_SKIPS + 1))
-      else
-        _nv_keep="$_nv_keep$_nv_a $_nv_s $_nv_n $_nv_rest
-"
-      fi
-    done <<EOF_NV
-$UPSTREAM
-EOF_NV
-    UPSTREAM="$_nv_keep"
-  fi
   DUP="$(printf '%s\n' "$UPSTREAM" | awk '{ print $3 }' | LC_ALL=C sort | uniq -d)"
   [ -z "$DUP" ] || { echo "make-selftest: two upstream tests would be named $DUP" | tr '\n' ' ' >&2; echo >&2; exit 1; }
 fi
@@ -299,8 +274,8 @@ fi
 NAME=swift-runtime-selftest
 B="$DIST/$NAME"; rm -rf "$B"; mkdir -p "$B/bin"
 # The tests marked `// selftest: needs the SDK view` (lib.sh's selftest_corpus_without_view names them) import what
-# only the AppKit view declares as the overlays were built. SWIFTC= mode's compiler applies only the swift-foundation view:
-# without SDK_VIEW it leaves them out, saying so; with it, it builds them through it (see the usage).
+# only the AppKit view declares as the overlays were built. SWIFTC= mode's compiler applies that view of its own, so
+# it builds them as any others; with SDK_VIEW set, it builds them through that view (see the usage).
 CORPUS="${SELFTEST_SRC:-$REPO/tests}"; VIEW_TESTS=""
 if [ -n "${SWIFTC:-}" ]; then
   CVD="$(mktemp -d "${TMPDIR:-/tmp}/make-selftest-corpus.XXXXXX")"; trap 'rm -rf "$CVD" ${VFSD:+"$VFSD"}' EXIT
@@ -326,7 +301,6 @@ for src in "$CORPUS"/*.swift; do
   done
   case " $VIEW_TESTS " in
     *" $n.swift "*)
-      [ -n "${SDK_VIEW:-}" ] || { echo "skipped: $n (needs the SDK view, which SWIFTC= mode is given only by SDK_VIEW)" >&2; VIEW_SKIPS=$((VIEW_SKIPS + 1)); continue; }
       # shellcheck disable=SC2086  # SDK_VIEW_FLAGS' words are space-free paths
       set -- "$@" $SDK_VIEW_FLAGS ;;
   esac
@@ -347,13 +321,6 @@ done
 for d in "${SELFTEST_SRC:-$REPO/tests}"/objc/*/; do
   [ -d "$d" ] || continue
   n="$(basename "$d")"
-  # A caller one of whose Swift files is marked `// selftest: needs the SDK view` is so marked as a whole (above).
-  if [ -n "${SWIFTC:-}" ] && [ -z "${SDK_VIEW:-}" ] && [ -n "$(selftest_corpus_without_view "$d" "$CVD/objc-$n")" ]; then
-    for v in mrc arc mrc-modules arc-modules objcxx objcxx-modules; do
-      echo "skipped: objc_$n-$v (needs the SDK view, which SWIFTC= mode is given only by SDK_VIEW)" >&2; VIEW_SKIPS=$((VIEW_SKIPS + 1))
-    done
-    continue
-  fi
   if [ -z "$OBJC_CLANG" ]; then
     OBJC_CLANG="$(sh "$REPO/fetch-clang22.sh")/bin/clang" || { echo "make-selftest: fetch-clang22.sh failed" >&2; exit 1; }
   fi
@@ -380,7 +347,7 @@ if [ -n "${SELFTEST_SUPPORT:-}" ]; then
     fi
     # The compile-line, one argument per line (an availability macro holds spaces), becomes "$@".
     set --; while IFS= read -r a; do set -- "$@" "$a"; done < "$args"
-    # SWIFTC= mode reaches here with a layer that needs the view only when SDK_VIEW is set; it compiles through it.
+    # SWIFTC= mode compiles a layer that needs the view through SDK_VIEW, when that is set (else SDK_VIEW_FLAGS is empty).
     _l="${args#"$SELFTEST_SUPPORT/upstream/"}"
     if [ -n "${SWIFTC:-}" ] && [ -f "$SELFTEST_SUPPORT/upstream/${_l%%/*}/needs-the-SDK-view" ]; then
       # shellcheck disable=SC2086  # SDK_VIEW_FLAGS' words are space-free paths
@@ -406,5 +373,4 @@ NOX=""
 if tar --no-xattrs -cf /dev/null "$REPO/make-selftest.sh" >/dev/null 2>&1; then NOX="--no-xattrs"; fi
 # platform: 10.9's sh (bash 3.2.53) has a set -e that does not stop for a failing ( ... ) subshell.
 ( cd "$DIST" && COPYFILE_DISABLE=1 tar $NOX -czf "$NAME.tar.gz" "$NAME" && rm -rf "$NAME" ) || exit 1
-[ "$VIEW_SKIPS" -eq 0 ] || echo "skipped $VIEW_SKIPS tests that need the SDK view (SWIFTC= mode without SDK_VIEW)" >&2
 echo "$DIST/$NAME.tar.gz"

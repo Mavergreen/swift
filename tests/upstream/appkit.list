@@ -9,8 +9,8 @@
 # tests/upstream/objectivec.list decides, so it is built once). An include needs no run loop, no window and
 # no window server session. The includes import AppKit through the overlay and run CoreGraphics and Foundation
 # bridging; none calls into libswiftAppKit (the linker drops its unused autolink). They are built through the
-# AppKit SDK view, as the overlays were (the marker above: make-selftest.sh's SWIFTC= mode leaves them out
-# without SDK_VIEW). build.sh's step 5b checks this list against the tree, so a Swift bump that adds
+# AppKit SDK view, as the overlays were (the marker above: make-selftest.sh's SWIFTC= mode builds them
+# with its swiftc's own view, or through SDK_VIEW when that is set). build.sh's step 5b checks this list against the tree, so a Swift bump that adds
 # a test, or gives an included one a RUN: form, compiler flag or REQUIRES:/UNSUPPORTED: the script does not
 # know, stops the build until the list is reviewed (a changed source does not; the gate runs it).
 exclude test/Interpreter/SDK/Cocoa_transitive.swift -- RUN's %target-build-swift writes no %t executable (upstream only compiles it, to see Cocoa bring in the ObjectiveC overlay; nothing runs)

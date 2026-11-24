@@ -18,8 +18,8 @@
 #            upstream/<layer>/needs-the-SDK-view  where the list's leading comment lines hold
 #                                          `# selftest: needs the SDK view`: its tests import what only the AppKit
 #                                          SDK view declares as the overlays were built (make-selftest.sh's
-#                                          SWIFTC= mode builds them only through SDK_VIEW, as tests/*.swift's
-#                                          `// selftest: needs the SDK view` does for the toolchain smoke)
+#                                          SWIFTC= mode builds them through SDK_VIEW when that is set, as
+#                                          tests/*.swift's `// selftest: needs the SDK view` does)
 #          The modules are binary .swiftmodule files, which only the compiler that wrote them reads: the one
 #          that built this release's stdlib. In CI that is the same run's cross toolchain (build-cross), the
 #          same Swift and the same release as the native toolchain vm-test installs and builds the bundle

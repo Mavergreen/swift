@@ -102,8 +102,8 @@ must have compiler patch 0003 (INGREDIENTS.md): an earlier release refuses `type
 `parameter_packs_test.swift` and `stdlib_availability_test.swift`. Before such a release is installed, name `self-host.sh`'s stage-2
 toolchain as `SWIFTC` instead (it prints the command). The tests marked `// selftest: needs the SDK view` (an
 Objective-C caller is marked through its Swift files), and
-the upstream layers whose lists are so marked (`appkit.list`), are left out there, each saying so, unless
-`SDK_VIEW` names the AppKit view (`$S/work/overlays/sdk-view-appkit`): the installed swiftc applies only the Foundation one.
+the upstream layers whose lists are so marked (`appkit.list`), are built there like the rest: the installed swiftc
+applies the AppKit view itself. `SDK_VIEW` (say `$S/work/overlays/sdk-view-appkit`) builds just those through another view.
 
 From nothing to a gated runtime takes about 35 minutes on a 6-core Mac Pro. `build-llvm.sh` is the long
 one-time step; each later runtime build takes about 5 minutes. The first runs also fetch the two SDKs and
@@ -128,7 +128,7 @@ from the bundle's `lib/`. Of `objectivec.list`, three are included, and only one
 none exercises the overlay and its acceptance is `tests/objc_overlay_test.swift` beside
 our other ObjC tests. `appkit.list` includes two tests that import AppKit and run CoreGraphics and Foundation
 bridging (none calls into `libswiftAppKit`); they need the AppKit SDK view, so `make-selftest.sh` in `SWIFTC=`
-mode leaves them out, saying so, unless `SDK_VIEW` is set. A test `concurrency.list` includes is built once per `%target-run-simple-*` line
+mode builds them with the swiftc's own view (through `SDK_VIEW` if set). A test `concurrency.list` includes is built once per `%target-run-simple-*` line
 (`upstream/bin/concurrency-<name>-v2` is the second); `--gate` runs each `SELFTEST_UPSTREAM_RUNS` times, then once
 under Guard Malloc, each run within `SELFTEST_UPSTREAM_TIMEOUT` (180 s; ours, `SELFTEST_TIMEOUT`, 60 s). `make-selftest.sh` skips a test whose first line is `// selftest: skip: <reason>`
 (none today). The staged modules are binary: build the bundle with the toolchain that ran `build.sh`.
