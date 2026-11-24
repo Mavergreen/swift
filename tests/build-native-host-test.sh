@@ -276,6 +276,9 @@ for w in '--recaulk-importer "$DISPATCH_IMPORTER"' '--apinotes "$OVS/apinotes"' 
          '--flag -framework --flag AppKit' '$APPKIT_SOURCES'; do
   printf '%s\n' "$OV" | grep -qF -e "$w" || fail "the AppKit overlay's build_overlay lacks $w: $OV"
 done
+# Only AppKit's overlay links the AppKit framework, so no headless program loads it.
+[ "$(awk '$1 == "build_overlay" { m = $2; on = 1 } on && /-framework --flag AppKit/ { print m } on && !/\\$/ { on = 0 }' "$REPO/build.sh" | sort -u)" = AppKit ] \
+  || fail "an overlay other than AppKit links the AppKit framework"
 OV="$(awk '/^build_overlay Foundation /,/[^\\]$/' "$REPO/build.sh")"
 for w in '--flag -framework --flag Foundation' '--flag -framework --flag CoreFoundation' 'BundleLookup.mm.o' 'DataThunks.m.o'; do
   printf '%s\n' "$OV" | grep -qe "$w" || fail "the Foundation overlay's build_overlay lacks $w: $OV"

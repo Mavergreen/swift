@@ -4,9 +4,10 @@
 #   lib.sh's helpers for building a toolchain for either host: toolchain_host_select must name each
 #   host's build dirs, checkout, product and payload and refuse any other host; compiler_patches must
 #   give arm64 every patch but 0002 and x86_64 every one, in order; toolchain_digest must hash every
-#   file of the stdlib, shims, apinotes, Recaulk importer, builtins and Recaulk trees the two toolchain pkgs share, sorted, and fail on a
-#   missing anchor file, a link or a path with a space; toolchain_digests_agree must accept only two
-#   equal, whole digest lines, and name what differs.
+#   file of the stdlib, shims, apinotes, Recaulk importer, SDK-view stamps, builtins and Recaulk trees the two toolchain
+#   pkgs share, sorted, and fail on a missing anchor file, a link or a path with a space; toolchain_digests_agree must
+#   accept only two equal, whole digest lines, and name what differs. Two prefixes that differ only in the swift-appkit
+#   stamp differ by toolchain_digest and by toolchain_cmp.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -41,13 +42,16 @@ rc=0; compiler_patches arm64 "$T/p" > /dev/null 2>&1 || rc=$?; [ "$rc" -eq 1 ] |
 
 echo "-- toolchain_digest: every file of the shared trees, sorted by path, or a failure naming what is wrong"
 P="$T/tc"; M="$P/lib/swift/macosx"
-mkdir -p "$M/Swift.swiftmodule" "$M/Darwin.swiftmodule" "$M/ObjectiveC.swiftmodule" "$M/Dispatch.swiftmodule" "$M/CoreFoundation.swiftmodule" "$M/CoreGraphics.swiftmodule" "$M/Foundation.swiftmodule" "$M/_Concurrency.swiftmodule" "$M/_Builtin_float.swiftmodule" "$P/lib/swift/shims" "$P/lib/swift/apinotes" "$P/lib/swift/recaulk-importer/dispatch" "$P/lib/clang/21/include" "$P/lib/clang/21/lib/darwin" "$P/lib/recaulk" "$P/bin"
+mkdir -p "$M/Swift.swiftmodule" "$M/Darwin.swiftmodule" "$M/ObjectiveC.swiftmodule" "$M/Dispatch.swiftmodule" "$M/CoreFoundation.swiftmodule" "$M/CoreGraphics.swiftmodule" "$M/Foundation.swiftmodule" "$M/AppKit.swiftmodule" "$M/_Concurrency.swiftmodule" "$M/_Builtin_float.swiftmodule" "$P/lib/swift/shims" "$P/lib/swift/apinotes" "$P/lib/swift/recaulk-importer/dispatch" "$P/lib/swift/sdk-view/stamps" "$P/lib/clang/21/include" "$P/lib/clang/21/lib/darwin" "$P/lib/recaulk" "$P/bin"
 echo core > "$M/libswiftCore.dylib"; echo onone > "$M/libswiftSwiftOnoneSupport.dylib"; echo lay > "$M/layouts-x86_64.yaml"
 echo dar > "$M/libswiftDarwin.dylib"; echo objc > "$M/libswiftObjectiveC.dylib"
 echo conc > "$M/libswift_Concurrency.dylib"; echo disp > "$M/libswiftDispatch.dylib"; echo dimod > "$M/Dispatch.swiftmodule/x86_64-apple-macos.swiftmodule"
 echo cf > "$M/libswiftCoreFoundation.dylib"; echo cg > "$M/libswiftCoreGraphics.dylib"; echo fd > "$M/libswiftFoundation.dylib"
 echo cfmod > "$M/CoreFoundation.swiftmodule/x86_64-apple-macos.swiftmodule"; echo cgmod > "$M/CoreGraphics.swiftmodule/x86_64-apple-macos.swiftmodule"
 echo fdmod > "$M/Foundation.swiftmodule/x86_64-apple-macos.swiftmodule"
+echo ak > "$M/libswiftAppKit.dylib"; echo akmod > "$M/AppKit.swiftmodule/x86_64-apple-macos.swiftmodule"
+echo akapn > "$P/lib/swift/apinotes/AppKit.apinotes"; echo svmods > "$P/lib/swift/sdk-view/modules.txt"
+echo svf > "$P/lib/swift/sdk-view/stamps/swift-foundation"; echo sva > "$P/lib/swift/sdk-view/stamps/swift-appkit"
 echo cmod > "$M/_Concurrency.swiftmodule/x86_64-apple-macos.swiftmodule"; echo bmod > "$M/_Builtin_float.swiftmodule/x86_64-apple-macos.swiftmodule"
 echo dmod > "$M/Darwin.swiftmodule/x86_64-apple-macos.swiftmodule"; echo omod > "$M/ObjectiveC.swiftmodule/x86_64-apple-macos.swiftmodule"
 echo mod > "$M/Swift.swiftmodule/x86_64-apple-macos.swiftmodule"; echo api > "$M/Swift.swiftmodule/x86_64-apple-macos.swiftinterface"
@@ -62,8 +66,10 @@ echo hdr > "$P/lib/clang/21/include/stddef.h"; echo fe > "$P/bin/swift-frontend"
 h() { printf '%s\n' "$1" | shasum -a 256 | awk '{ print $1 }'; }
 want="lib/clang/21/lib/darwin/libclang_rt.osx.a=$(h rt)"
 want="$want lib/recaulk/VERSION=$(h rkv) lib/recaulk/librecaulk.a=$(h rk) lib/recaulk/notices.tsv=$(h rkn)"
+want="$want lib/swift/apinotes/AppKit.apinotes=$(h akapn)"
 want="$want lib/swift/apinotes/CoreGraphics.apinotes=$(h cgapn) lib/swift/apinotes/Dispatch.apinotes=$(h apn)"
 want="$want lib/swift/apinotes/Foundation.apinotes=$(h fdapn)"
+want="$want lib/swift/macosx/AppKit.swiftmodule/x86_64-apple-macos.swiftmodule=$(h akmod)"
 want="$want lib/swift/macosx/CoreFoundation.swiftmodule/x86_64-apple-macos.swiftmodule=$(h cfmod)"
 want="$want lib/swift/macosx/CoreGraphics.swiftmodule/x86_64-apple-macos.swiftmodule=$(h cgmod)"
 want="$want lib/swift/macosx/Darwin.swiftmodule/x86_64-apple-macos.swiftmodule=$(h dmod)"
@@ -75,12 +81,15 @@ want="$want lib/swift/macosx/Swift.swiftmodule/x86_64-apple-macos.swiftmodule=$(
 want="$want lib/swift/macosx/_Builtin_float.swiftmodule/x86_64-apple-macos.swiftmodule=$(h bmod)"
 want="$want lib/swift/macosx/_Concurrency.swiftmodule/x86_64-apple-macos.swiftmodule=$(h cmod)"
 want="$want lib/swift/macosx/layouts-x86_64.yaml=$(h lay)"
+want="$want lib/swift/macosx/libswiftAppKit.dylib=$(h ak)"
 want="$want lib/swift/macosx/libswiftCore.dylib=$(h core) lib/swift/macosx/libswiftCoreFoundation.dylib=$(h cf)"
 want="$want lib/swift/macosx/libswiftCoreGraphics.dylib=$(h cg) lib/swift/macosx/libswiftDarwin.dylib=$(h dar)"
 want="$want lib/swift/macosx/libswiftDispatch.dylib=$(h disp) lib/swift/macosx/libswiftFoundation.dylib=$(h fd)"
 want="$want lib/swift/macosx/libswiftObjectiveC.dylib=$(h objc) lib/swift/macosx/libswiftSwiftOnoneSupport.dylib=$(h onone)"
 want="$want lib/swift/macosx/libswift_Concurrency.dylib=$(h conc)"
 want="$want lib/swift/recaulk-importer/Dispatch.modulemap=$(h impm) lib/swift/recaulk-importer/dispatch/dispatch.h=$(h imp)"
+want="$want lib/swift/sdk-view/modules.txt=$(h svmods) lib/swift/sdk-view/stamps/swift-appkit=$(h sva)"
+want="$want lib/swift/sdk-view/stamps/swift-foundation=$(h svf)"
 want="$want lib/swift/shims/SwiftStdint.h=$(h int) lib/swift/shims/module.modulemap=$(h map)"
 got="$(toolchain_digest "$P")" || fail "toolchain_digest failed on a whole tree"
 [ "$got" = "$want" ] || fail "digest is
@@ -102,7 +111,9 @@ for a in lib/clang/21/lib/darwin/libclang_rt.osx.a lib/recaulk/librecaulk.a lib/
          lib/swift/macosx/CoreFoundation.swiftmodule/x86_64-apple-macos.swiftmodule \
          lib/swift/macosx/CoreGraphics.swiftmodule/x86_64-apple-macos.swiftmodule \
          lib/swift/macosx/Foundation.swiftmodule/x86_64-apple-macos.swiftmodule lib/swift/apinotes/Foundation.apinotes \
-         lib/swift/apinotes/CoreGraphics.apinotes; do
+         lib/swift/apinotes/CoreGraphics.apinotes lib/swift/macosx/libswiftAppKit.dylib \
+         lib/swift/macosx/AppKit.swiftmodule/x86_64-apple-macos.swiftmodule lib/swift/apinotes/AppKit.apinotes \
+         lib/swift/sdk-view/stamps/swift-foundation lib/swift/sdk-view/stamps/swift-appkit lib/swift/sdk-view/modules.txt; do
   mv "$P/$a" "$T/held"
   if toolchain_digest "$P" > "$T/out" 2> "$T/err"; then fail "digested a prefix without $a: $(cat "$T/out")"; fi
   grep -q "$P/$a" "$T/err" || fail "did not name the missing $a: $(cat "$T/err")"
@@ -117,6 +128,15 @@ if toolchain_digest "$P" > "$T/out" 2> "$T/err"; then fail "digested a path hold
 grep -q 'Sp ace.h' "$T/err" || fail "did not name the path holding a space: $(cat "$T/err")"
 rm "$P/lib/swift/shims/Sp ace.h"
 [ "$(toolchain_digest "$P")" = "$want" ] || fail "the restored tree's digest is not the first one"
+
+echo "-- two prefixes that differ only in the swift-appkit stamp: the digests disagree, naming it, and toolchain_cmp says so"
+cp -R "$P" "$T/tc2"
+echo sva2 > "$T/tc2/lib/swift/sdk-view/stamps/swift-appkit"
+d2="$(toolchain_digest "$T/tc2")" || fail "toolchain_digest failed on the second prefix"
+if toolchain_digests_agree "$want" "$d2" 2> "$T/err"; then fail "the digests agree across two swift-appkit stamps"; fi
+grep -q "> lib/swift/sdk-view/stamps/swift-appkit=$(h sva2)" "$T/err" || fail "did not name the swift-appkit stamp: $(cat "$T/err")"
+if toolchain_cmp "$P" "$T/tc2" > "$T/out"; then fail "toolchain_cmp accepted two swift-appkit stamps: $(cat "$T/out")"; fi
+[ "$(cat "$T/out")" = "differ: lib/swift/sdk-view/stamps/swift-appkit" ] || fail "toolchain_cmp said: $(cat "$T/out")"
 
 echo "-- toolchain_digests_agree: equal whole lines only, naming what differs"
 toolchain_digests_agree "$want" "$want" || fail "refused two equal lines"
@@ -142,7 +162,9 @@ for a in 'lib/clang/21/lib/darwin/libclang_rt.osx.a' 'lib/recaulk/librecaulk.a' 
          'lib/swift/macosx/CoreFoundation.swiftmodule/x86_64-apple-macos.swiftmodule' \
          'lib/swift/macosx/CoreGraphics.swiftmodule/x86_64-apple-macos.swiftmodule' \
          'lib/swift/macosx/Foundation.swiftmodule/x86_64-apple-macos.swiftmodule' 'lib/swift/apinotes/Foundation.apinotes' \
-         'lib/swift/apinotes/CoreGraphics.apinotes'; do
+         'lib/swift/apinotes/CoreGraphics.apinotes' 'lib/swift/macosx/libswiftAppKit.dylib' \
+         'lib/swift/macosx/AppKit.swiftmodule/x86_64-apple-macos.swiftmodule' 'lib/swift/apinotes/AppKit.apinotes' \
+         'lib/swift/sdk-view/stamps/swift-foundation' 'lib/swift/sdk-view/stamps/swift-appkit' 'lib/swift/sdk-view/modules.txt'; do
   part="$(printf '%s\n' "$want" | tr ' ' '\n' | grep -v "^$a=" | tr '\n' ' ' | sed 's/ $//')"
   [ "$part" != "$want" ] || fail "the test did not drop $a"
   if toolchain_digests_agree "$part" "$part" 2> "$T/err"; then fail "accepted two equal lines without $a"; fi

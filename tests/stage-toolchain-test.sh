@@ -240,6 +240,11 @@ SWIFT_WORK="$W" sh "$REPO/scripts/stage-toolchain.sh" --recaulk "$W/recaulk" --o
   || fail "--overlays-optional refused a stdlib without overlays: $(cat "$T/seed.log")"
 [ -f "$T/out-seed/$P/lib/swift/macosx/libswiftCore.dylib" ] || fail "--overlays-optional staged no libswiftCore"
 [ -z "$(cd "$T/out-seed/$P" && find . -name '*Darwin*' -o -name '*ObjectiveC*' -o -name '*Dispatch.swiftmodule*' -o -name 'libswiftDispatch*' -o -name '*Concurrency*' -o -name '*Builtin_float*' -o -name 'CoreFoundation.swiftmodule' -o -name 'CoreGraphics.swiftmodule' -o -name 'Foundation.swiftmodule' -o -name 'libswiftCoreFoundation*' -o -name 'libswiftCoreGraphics*' -o -name 'libswiftFoundation*' -o -name 'Foundation.apinotes' -o -name 'CoreGraphics.apinotes' -o -name 'AppKit.swiftmodule' -o -name 'libswiftAppKit*' -o -name 'AppKit.apinotes' -o -name 'sdk-view')" ] || fail "--overlays-optional staged an overlay it was not given"
+# Stamps without any overlay compiled through a view: no lib/swift/sdk-view either.
+cp -R "$T/out/$P/lib/swift/sdk-view" "$T/seedlib/sdk-view"
+SWIFT_WORK="$W" sh "$REPO/scripts/stage-toolchain.sh" --recaulk "$W/recaulk" --overlays-optional --stdlib "$T/seedlib" "$T/out-seed2" > "$T/seed.log" 2>&1 \
+  || fail "--overlays-optional refused a stdlib with stamps and no overlays: $(cat "$T/seed.log")"
+[ ! -e "$T/out-seed2/$P/lib/swift/sdk-view" ] || fail "--overlays-optional staged the stamps with no overlay compiled through a view"
 SWIFT_WORK="$W" sh "$REPO/scripts/stage-toolchain.sh" --recaulk "$W/recaulk" --overlays-optional --frontend "$T/fe" --stdlib "$T/out/$P/lib/swift" --builtins "$T/other.a" "$T/out-opt" \
   || fail "--overlays-optional refused a stdlib with overlays"
 [ "$(cd "$T/out-opt" && find usr -type f | sort)" = "$want" ] || fail "--overlays-optional over a stdlib with overlays staged another payload"

@@ -22,7 +22,8 @@
 #          $SWIFT_WORK/overlays/sdk-metadata/appkit/stamps, or the staged toolchain's lib/swift/sdk-view/stamps), each
 #          `<name> <pins.env's RECAULK_VERSION> <sha256>`, in lib/swift/sdk-view/stamps, with lib/swift/sdk-view/modules.txt
 #          beside them: one line per overlay compiled through an SDK view, `<module> <stamp>...`, the stamps it
-#          was compiled against (skipped, with the overlays, under --overlays-optional);
+#          was compiled against (under --overlays-optional, a missing stamp, or no overlay compiled through a view,
+#          stages no lib/swift/sdk-view; a malformed stamp is refused all the same);
 #          the swiftc and ld wrappers; shipyard's SDK fetcher and the two scripts it sources; clang's
 #          clang.cfg and clang++.cfg; the CMake package MavergreenSwift (toolchain/cmake) in
 #          share/cmake/MavergreenSwift, where find_package looks under a CMAKE_PREFIX_PATH entry. STAGE_HOST x86_64 (the default) is the native toolchain,
@@ -105,7 +106,7 @@ done
 #       it shows, which is the one this toolchain carries. And which stamps each overlay was compiled against:
 #       step 5b compiles CoreFoundation, CoreGraphics and Foundation through the swift-foundation view, and AppKit
 #       through the swift-appkit view layered on it; the others through none. Under --overlays-optional a stdlib
-#       without both stamps stages no lib/swift/sdk-view.
+#       without both stamps, or without any overlay compiled through a view, stages no lib/swift/sdk-view.
 SDK_VIEW_MODULES="AppKit swift-foundation swift-appkit
 CoreFoundation swift-foundation
 CoreGraphics swift-foundation
@@ -124,6 +125,8 @@ for _s in swift-foundation swift-appkit; do
   STAMPS="$STAMPS $_sv/$_s"
 done
 [ -z "$_sv_miss" ] || STAMPS=""
+SDK_VIEW_STAGED="$(printf '%s\n' "$SDK_VIEW_MODULES" | while read -r _m _st; do case " $MODULES " in (*" $_m "*) printf '%s %s\n' "$_m" "$_st" ;; esac; done)"
+[ -n "$SDK_VIEW_STAGED" ] || STAMPS=""
 
 # spec: INGREDIENTS.md "Recaulk in every program" -- the toolchain carries the Recaulk release pins.env
 #       names, the one the runtime's subsets come from, so both toolchains link the same bytes into every
@@ -182,9 +185,7 @@ if [ -n "$STAMPS" ]; then
   mkdir -p "$P/lib/swift/sdk-view/stamps"
   # shellcheck disable=SC2086  # space-free paths: lib.sh refuses a build root with whitespace
   cp $STAMPS "$P/lib/swift/sdk-view/stamps/"
-  printf '%s\n' "$SDK_VIEW_MODULES" | while read -r _m _st; do
-    case " $MODULES " in *" $_m "*) printf '%s %s\n' "$_m" "$_st" ;; esac
-  done > "$P/lib/swift/sdk-view/modules.txt"
+  printf '%s\n' "$SDK_VIEW_STAGED" > "$P/lib/swift/sdk-view/modules.txt"
 fi
 cp "$SB/share/swift/compatibility-symbols" "$P/share/swift/"
 for f in "$SB"/share/swift/diagnostics/*.db "$SB"/share/swift/diagnostics/*.strings \
