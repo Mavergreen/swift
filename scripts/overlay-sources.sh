@@ -187,7 +187,7 @@ done
 #       that stdlib's copy) hands the initializer's closure nil buffers, whose base addresses 5.4's in-place
 #       bridges, conditional and forced, force-unwrapped: a trap on every {} JSONDecoder reads.
 #  0042 is retired: Recaulk declares -[NSObject init] nonnull, so an untyped let of its result is not optional.
-#  0049 .. 0061 AppKit -- 5.2.5's sources and swift-4.0's AppKit.apinotes. NSGraphics.swift's fill, frame and clip
+#  0049 .. 0061, 0063 AppKit -- 5.2.5's sources and swift-4.0's AppKit.apinotes. NSGraphics.swift's fill, frame and clip
 #       are kept; the rest is kept where 10.9 declares what it calls, as a typecheck against an AppKit SDK view
 #       shows (but for the two facts named below), and removed, its comment naming what would restore it, where not:
 #       0049 no playground quick looks (deprecated since Swift 4.2; NSCursor's reads a getter 10.9 declares a method);
@@ -204,11 +204,15 @@ done
 #       NSWindow.StyleMask, ...), and the string types (NSImage.Name, NSNib.Name, NSFontDescriptor.AttributeName and
 #       its family). Most name a type 10.9 does not declare, or declares as a plain typedef with no tag; each takes
 #       effect where the SDK view declares it, and clang applies none to a name the headers lack.
+#       0063 names the font traits (NSFontDescriptor.SymbolicTraits.monoSpace, not .traitMonoSpace, an SDK view's
+#       NS_OPTIONS holding NSFontDescriptorClassMask too), NSColor.separatorColor (an SDK view's class property,
+#       which Swift would rename separator), the autoresizing cases (NSView.AutoresizingMask.width) and
+#       NSCompositingOperation.xor as later SDKs' notes do, each taking effect where the SDK view declares its type.
 #       Two of NSGraphics.swift's facts are the view's, not a patch's: NSCompositingOperation an NS_ENUM with the
 #       10.12 names (.sourceOver), and +[NSImage imageNamed:] returning an NSImage and taking an NSImageName.
 OVERLAY_PATCHES="0001 0002 0003 0004 0005 0006 0008 0009 0010 0011 0012 0013 0014 0015 0016 0017 0018 0019 0020 0021
   0022 0023 0024 0025 0026 0027 0028 0029 0030 0031 0032 0033 0034 0035 0036 0037 0038 0039 0040 0041 0043
-  0044 0045 0046 0047 0048 0049 0050 0051 0052 0053 0054 0055 0056 0057 0058 0059 0060 0061 0062"
+  0044 0045 0046 0047 0048 0049 0050 0051 0052 0053 0054 0055 0056 0057 0058 0059 0060 0061 0062 0063"
 PATCHES_DIR="$HERE/patches/overlays"
 UNLISTED="$(runtime_patches_unlisted "$PATCHES_DIR" $OVERLAY_PATCHES)" || {
   [ -z "$UNLISTED" ] || printf '%s\n' "$UNLISTED" >&2
@@ -309,6 +313,7 @@ fmark 0059 apinotes/AppKit.apinotes "Mavericks: the view frame and font set noti
 fmark 0060 apinotes/AppKit.apinotes "Mavericks: AppKit's option sets and enums are nested" "appkit-apinotes-nested-option-sets-and-enums"
 fmark 0061 apinotes/AppKit.apinotes "Mavericks: AppKit's string types are nested" "appkit-apinotes-nested-string-types"
 fmark 0062 stdlib/public/Darwin/Foundation/NSStringAPI.swift "Mavericks: localizedLowercase is lowercased(with: Locale.current)" "foundation-string-localized-case-from-the-10.8-locale-methods"
+fmark 0063 apinotes/AppKit.apinotes "Mavericks: the font traits are NSFontDescriptor.SymbolicTraits' own names" "appkit-apinotes-font-traits-autoresizing-and-compositing-names"
 cp "$P/ObjectiveC.swift" "$OUT/ObjectiveC/"
 for f in $DFILES; do cp "$PD/$f" "$OUT/Dispatch/"; done
 cp "$PS/DispatchOverlayShims.h" "$OUT/Dispatch/shims/"

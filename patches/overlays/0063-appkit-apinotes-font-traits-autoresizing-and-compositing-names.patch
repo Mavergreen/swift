@@ -1,0 +1,55 @@
+--- apinotes/AppKit.apinotes
++++ apinotes/AppKit.apinotes
+@@ -589,6 +589,10 @@
+     SwiftName: selectedTextBackgroundColor
+   - Name: gridColor
+     SwiftName: gridColor
++  # Mavericks: NSColor.separatorColor is spelled separatorColor: once an SDK view makes it a class property, Swift
++  # would otherwise drop the Color suffix, as it does for the other NSColor names, and call it separator
++  - Name: separatorColor
++    SwiftName: separatorColor
+   - Name: keyboardFocusIndicatorColor
+     SwiftName: keyboardFocusIndicatorColor
+   - Name: windowBackgroundColor
+@@ -1382,8 +1386,40 @@
+   SwiftName: disabled
+ - Name: NSCloudKitSharingServiceStandard
+   SwiftName: standard
++# Mavericks: the autoresizing cases and .xor are named as later SDKs name them (NSView.AutoresizingMask.width, ...);
++# the cases are the 10.9 SDK view's NSAutoresizingMaskOptions, nested above, and NSCompositingOperation's is an NS_ENUM
+ - Name: NSViewNotSizable
+-  SwiftName: viewNotSizable
++  SwiftName: none
++- Name: NSViewMinXMargin
++  SwiftName: minXMargin
++- Name: NSViewWidthSizable
++  SwiftName: width
++- Name: NSViewMaxXMargin
++  SwiftName: maxXMargin
++- Name: NSViewMinYMargin
++  SwiftName: minYMargin
++- Name: NSViewHeightSizable
++  SwiftName: height
++- Name: NSViewMaxYMargin
++  SwiftName: maxYMargin
++- Name: NSCompositingOperationXOR
++  SwiftName: xor
++# Mavericks: the font traits are NSFontDescriptor.SymbolicTraits' own names: an SDK view's NS_OPTIONS also holds
++# NSFontDescriptorClassMask, so the prefix clang strips is only NSFontDescriptor, and .monoSpace would be .traitMonoSpace
++- Name: NSFontDescriptorTraitItalic
++  SwiftName: italic
++- Name: NSFontDescriptorTraitBold
++  SwiftName: bold
++- Name: NSFontDescriptorTraitExpanded
++  SwiftName: expanded
++- Name: NSFontDescriptorTraitCondensed
++  SwiftName: condensed
++- Name: NSFontDescriptorTraitMonoSpace
++  SwiftName: monoSpace
++- Name: NSFontDescriptorTraitVertical
++  SwiftName: vertical
++- Name: NSFontDescriptorTraitUIOptimized
++  SwiftName: UIOptimized
+ - Name: NSWindowStyleMaskBorderless
+   SwiftName: borderless
+ Functions:

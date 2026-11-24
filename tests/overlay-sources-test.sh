@@ -296,6 +296,9 @@ omark 0061 apinotes/AppKit.apinotes "Mavericks: the font family attribute is NSF
 omark 0062 Foundation/NSStringAPI.swift "Mavericks: localizedLowercase is lowercased(with: Locale.current)"
 omark 0062 Foundation/NSStringAPI.swift "Mavericks: localizedUppercase is uppercased(with: Locale.current)"
 omark 0062 Foundation/NSStringAPI.swift "Mavericks: localizedCapitalized is capitalized(with: Locale.current)"
+omark 0063 apinotes/AppKit.apinotes "Mavericks: the font traits are NSFontDescriptor.SymbolicTraits' own names"
+omark 0063 apinotes/AppKit.apinotes "Mavericks: NSColor.separatorColor is spelled separatorColor"
+omark 0063 apinotes/AppKit.apinotes "Mavericks: the autoresizing cases and .xor are named as later SDKs name them"
 
 echo "-- no laid-out AppKit source names what 10.9 lacks, outside a comment"
 gone='PlaygroundQuickLook|NSTouchBarItem|NSAppKitVersion|NSFont\.Weight|NSWindow\.(Level|Depth)|NSLayoutConstraint\.Priority'
@@ -331,6 +334,17 @@ done
 awk '/^- Name: NSTableView$/{on=1;next} on&&/^- Name: /{exit} on&&/^  - Selector: .makeViewWithIdentifier:owner:.$/{s=1}
      on&&s&&/^    SwiftName: makeView\(withIdentifier:owner:\)$/{ok=1} END{exit !ok}' "$AN" \
   || fail "AppKit.apinotes does not name NSTableView's makeViewWithIdentifier:owner: makeView(withIdentifier:owner:)"
+for pair in 'NSFontDescriptorTraitItalic italic' 'NSFontDescriptorTraitBold bold' 'NSFontDescriptorTraitExpanded expanded' \
+            'NSFontDescriptorTraitCondensed condensed' 'NSFontDescriptorTraitMonoSpace monoSpace' \
+            'NSFontDescriptorTraitVertical vertical' 'NSFontDescriptorTraitUIOptimized UIOptimized' \
+            'NSViewNotSizable none' 'NSViewMinXMargin minXMargin' 'NSViewWidthSizable width' 'NSViewMaxXMargin maxXMargin' \
+            'NSViewMinYMargin minYMargin' 'NSViewHeightSizable height' 'NSViewMaxYMargin maxYMargin' \
+            'NSCompositingOperationXOR xor'; do
+  an_names Enumerators | grep -qx "$pair" || fail "AppKit.apinotes' Enumerators do not name ${pair% *} ${pair#* }"
+done
+[ "$(an_names Enumerators | grep -c '^NSViewNotSizable ')" = 1 ] || fail "AppKit.apinotes names NSViewNotSizable more than once"
+awk '/^- Name: NSColor$/{on=1;next} on&&/^- Name: /{exit} on&&/^  - Name: separatorColor$/{s=1;next} on&&s&&/^    SwiftName: separatorColor$/{ok=1} END{exit !ok}' "$AN" \
+  || fail "AppKit.apinotes does not name NSColor's separatorColor separatorColor"
 # The importer reads one of each top-level section; a second would be a YAML error that drops the whole file.
 dup="$(grep -E '^[A-Za-z]+:' "$AN" | LC_ALL=C sort | uniq -d)"
 [ -z "$dup" ] || fail "AppKit.apinotes repeats a top-level section: $dup"
