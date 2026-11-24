@@ -376,19 +376,40 @@ echo "    Recaulk $RECAULK_VERSION for Darwin: $RECAULK_DARWIN_SYMBOLS, $(grep -
 PYTHON="${PY:-python3}" sh "$HERE/scripts/overlay-sources.sh" "$ROOT/swift-6.2" "$ROOT/swift-5.4" "$ROOT/swift-5.2.5" "$ROOT/swift-4.0" "$ROOT/swift" "$ROOT/swift/utils/gyb" "$OVS" \
   || { echo "FAIL: could not lay out the overlays' sources"; exit 1; }
 # spec: "The overlays" -- the Foundation overlay's shims and sources are written against declarations the 10.9
-#       headers lack (NS_ASSUME_NONNULL, the collections' lightweight generics, ...), which Recaulk's
-#       sdk-metadata recipes declare over 10.9's own headers: materialized here, by lib.sh's
-#       recaulk_sdk_metadata_vfs, as a clang VFS overlay of the SDK the overlays are compiled against.
-#       Which recipes is Recaulk's to say: its profile of this name, in share/sdk-metadata/profiles.json.
+#       headers lack (NS_ASSUME_NONNULL, the collections' lightweight generics, ...), and the AppKit overlay's
+#       against AppKit's typed option sets, enums and strings, which Recaulk's sdk-metadata recipes declare over
+#       10.9's own headers: materialized here, by lib.sh's recaulk_sdk_metadata_vfs, as clang VFS overlays of the
+#       SDK the overlays are compiled against. Which recipes is Recaulk's to say: its profiles of these names, in
+#       share/sdk-metadata/profiles.json. The AppKit profile names every recipe the Foundation one does, so the AppKit
+#       view is layered on the Foundation one (lib.sh's sdk_view_layered holds it to that), and is the one view
+#       a client reads; CoreFoundation, CoreGraphics and Foundation are compiled against the Foundation view, so
+#       their modules do not change with AppKit's recipes. Each view holds stamps/<its profile>, lib.sh's
+#       recaulk_sdk_view_stamp, naming the Recaulk declarations it shows.
 # spec: shipyard's materializer takes recipe ids, so lib.sh's recaulk_sdk_metadata_profile reads the profile's;
 #       when it takes PROFILE <name>, this name is what it is passed and that read goes.
 FOUNDATION_SDK_METADATA_PROFILE="swift-foundation"
-FOUNDATION_SDK_METADATA="$(recaulk_sdk_metadata_profile "$RECAULK_PREFIX/share/sdk-metadata/profiles.json" "$FOUNDATION_SDK_METADATA_PROFILE")" \
-  || { echo "FAIL: could not read the sdk-metadata profile $FOUNDATION_SDK_METADATA_PROFILE from Recaulk $RECAULK_VERSION's $RECAULK_PREFIX/share/sdk-metadata/profiles.json: no such file, not JSON, not schema 1, no such profile, or recipes that are not plain ids (above)"; exit 1; }
-# shellcheck disable=SC2086  # space-free recipe ids, which recaulk_sdk_metadata_profile holds them to
-recaulk_sdk_metadata_vfs "$SDK_OVERLAYS" "$RECAULK_PREFIX/share/sdk-metadata/recipes.json" "$ROOT/overlays/sdk-metadata" \
-  $FOUNDATION_SDK_METADATA || { echo "FAIL: could not materialize Recaulk's sdk-metadata profile $FOUNDATION_SDK_METADATA_PROFILE"; exit 1; }
-echo "    Recaulk $RECAULK_VERSION sdk-metadata profile $FOUNDATION_SDK_METADATA_PROFILE: $ROOT/overlays/sdk-metadata/overlay.json"
+APPKIT_SDK_METADATA_PROFILE="swift-appkit"
+FOUNDATION_VFS="$ROOT/overlays/sdk-metadata/foundation/overlay.json"
+APPKIT_VFS="$ROOT/overlays/sdk-metadata/appkit/overlay.json"
+# sdk_view <profile> <overlay.json> -- Recaulk's sdk-metadata profile <profile>, materialized as the view
+# <overlay.json>, with stamps/<profile> beside it.
+sdk_view() {
+  _sv_d="$(dirname "$2")"
+  _sv_ids="$(recaulk_sdk_metadata_profile "$RECAULK_PREFIX/share/sdk-metadata/profiles.json" "$1")" \
+    || { echo "FAIL: could not read the sdk-metadata profile $1 from Recaulk $RECAULK_VERSION's $RECAULK_PREFIX/share/sdk-metadata/profiles.json: no such file, not JSON, not schema 1, no such profile, or recipes that are not plain ids (above)"; exit 1; }
+  # shellcheck disable=SC2086  # space-free recipe ids, which recaulk_sdk_metadata_profile holds them to
+  recaulk_sdk_metadata_vfs "$SDK_OVERLAYS" "$RECAULK_PREFIX/share/sdk-metadata/recipes.json" "$_sv_d" $_sv_ids \
+    || { echo "FAIL: could not materialize Recaulk's sdk-metadata profile $1"; exit 1; }
+  mkdir -p "$_sv_d/stamps" && recaulk_sdk_view_stamp "$RECAULK_PREFIX/share/sdk-metadata/profiles.json" "$1" "$RECAULK_VERSION" > "$_sv_d/stamps/$1" \
+    || { echo "FAIL: could not stamp $_sv_d with the profile $1"; exit 1; }
+  echo "    Recaulk $RECAULK_VERSION sdk-metadata profile $1: $2, stamped $(cut -d' ' -f3 < "$_sv_d/stamps/$1")"
+}
+rm -rf "$ROOT/overlays/sdk-metadata" && mkdir -p "$ROOT/overlays/sdk-metadata" \
+  || { echo "FAIL: could not empty $ROOT/overlays/sdk-metadata"; exit 1; }
+sdk_view "$FOUNDATION_SDK_METADATA_PROFILE" "$FOUNDATION_VFS"
+sdk_view "$APPKIT_SDK_METADATA_PROFILE" "$APPKIT_VFS"
+sdk_view_layered "$(dirname "$FOUNDATION_VFS")" "$(dirname "$APPKIT_VFS")" \
+  || { echo "FAIL: the $APPKIT_SDK_METADATA_PROFILE view is not layered on the $FOUNDATION_SDK_METADATA_PROFILE view (above)"; exit 1; }
 # host_object <object> clang|clang++ <source> [<flag>...] -- <source> compiled by the host clang against the
 # 10.9 SDK, with the stdlib's threading package and the runtime's headers, the build root prefix-mapped.
 host_object() {
@@ -465,7 +486,6 @@ build_overlay Dispatch swiftDispatch --I "$D/shims" --recaulk-importer "$DISPATC
 #       links the 10.9 frameworks 5.4's CMake names (FRAMEWORK_DEPENDS); 10.9's CoreGraphics is inside
 #       ApplicationServices, which re-exports it. Foundation takes 5.4's flags (-sil-inline-generics,
 #       -sil-partial-specialization) and the shims of CoreFoundation's that its own shims include.
-FOUNDATION_VFS="$ROOT/overlays/sdk-metadata/overlay.json"
 # spec: "The overlays" -- Foundation's two Objective-C files, compiled as 5.4's CMake compiled them, without ARC:
 #       DataThunks.m defines __NSDataWriteToURL, which Data.write(to:) calls; BundleLookup.mm holds only an
 #       embedded-OS category, so it compiles to nothing for macOS, as it did in 5.4.

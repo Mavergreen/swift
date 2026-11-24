@@ -5,18 +5,22 @@
 #   share/sdk-metadata/profiles.json (schema 1), one per line, in the file's order. It fails, printing
 #   nothing, when the file is missing or is not JSON, the schema is missing or not the number 1, the profile
 #   is missing, or its recipes are missing, empty, or hold anything but a plain recipe id. build.sh names the
-#   Foundation overlay's profile once, and copies no recipe id of its own. With the released Recaulk in
-#   place, its swift-foundation profile is read too.
+#   Foundation overlay's profile and the AppKit overlay's once each, and copies no recipe id of its own. With
+#   the released Recaulk in place, its two profiles are read too, and swift-appkit names every id
+#   swift-foundation does, which is what lets the AppKit view be the one view a client reads.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 . "$REPO/lib.sh"
 # Static checks of build.sh first: they need no cmake, so they run where the reader's checks skip.
-echo "-- build.sh names the profile once, by one name, and copies no recipe id"
+echo "-- build.sh names each profile once, by one name, and copies no recipe id"
 [ "$(grep -c '^FOUNDATION_SDK_METADATA_PROFILE="swift-foundation"' "$REPO/build.sh")" -eq 1 ] \
   || fail "build.sh does not set FOUNDATION_SDK_METADATA_PROFILE=\"swift-foundation\" exactly once"
 [ "$(grep -c 'swift-foundation' "$REPO/build.sh")" -eq 1 ] || fail "build.sh names swift-foundation more than once"
-grep -nE '(foundation|coregraphics|corefoundation|cf|cg)-[a-z0-9.-]*-v[0-9]+' "$REPO/build.sh" \
+[ "$(grep -c '^APPKIT_SDK_METADATA_PROFILE="swift-appkit"' "$REPO/build.sh")" -eq 1 ] \
+  || fail "build.sh does not set APPKIT_SDK_METADATA_PROFILE=\"swift-appkit\" exactly once"
+[ "$(grep -c 'swift-appkit' "$REPO/build.sh")" -eq 1 ] || fail "build.sh names swift-appkit more than once"
+grep -nE '(foundation|appkit|objc|coregraphics|corefoundation|cf|cg)-[a-z0-9.-]*-v[0-9]+' "$REPO/build.sh" \
   && fail "build.sh holds a recipe id of its own"
 grep -nE '(^|[^A-Za-z_])FSM([^A-Za-z_]|$)' "$REPO/build.sh" && fail "build.sh names the profile by an alias, FSM"
 echo "-- build.sh's failure to read the profile names the file and what is wrong with it, not only a missing profile"
@@ -72,5 +76,10 @@ for d in /usr/local/mavergreen/recaulk "$HOME/Library/Caches/mavergreen-recaulk/
   echo "-- $d's swift-foundation profile"
   ids="$(recaulk_sdk_metadata_profile "$d/share/sdk-metadata/profiles.json" swift-foundation)" || fail "could not read $d's swift-foundation"
   printf '%s\n' "$ids" | grep -qx 'foundation-array-v[0-9]*' || fail "$d's swift-foundation has no foundation-array recipe"
+  echo "-- $d's swift-appkit profile names every id swift-foundation does"
+  aids="$(recaulk_sdk_metadata_profile "$d/share/sdk-metadata/profiles.json" swift-appkit)" || fail "could not read $d's swift-appkit"
+  printf '%s\n' "$aids" | grep -q '^appkit-' || fail "$d's swift-appkit has no appkit recipe"
+  missing="$(printf '%s\n' "$ids" | LC_ALL=C sort > "$T/f"; printf '%s\n' "$aids" | LC_ALL=C sort > "$T/a"; LC_ALL=C comm -23 "$T/f" "$T/a")"
+  [ -z "$missing" ] || fail "$d's swift-appkit lacks swift-foundation's $(printf '%s\n' "$missing" | tr '\n' ' ')"
 done
 echo "PASS"

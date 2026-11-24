@@ -223,6 +223,51 @@ CMAKE
   rm -rf "$_rsp_t"; echo "recaulk_sdk_metadata_profile: could not read profile $2 of $1" >&2; return 1
 }
 
+# recaulk_sdk_view_stamp <profiles.json> <name> <recaulk-version> -- prints `<name> <recaulk-version> <sha256>`, the
+# sha256 of profile <name>'s recipe ids, sorted (C collation), one per line: the same for the same ids in any
+# order. It fails closed, printing nothing, where recaulk_sdk_metadata_profile does, and on a version that is
+# not one plain word ([A-Za-z0-9._-]).
+# spec: "The overlays" -- a view's stamp says which Recaulk declarations a module was compiled against.
+recaulk_sdk_view_stamp() {
+  [ $# -eq 3 ] || { echo "recaulk_sdk_view_stamp: usage: <profiles.json> <name> <recaulk-version>" >&2; return 1; }
+  case "$3" in ''|*[!A-Za-z0-9._-]*) echo "recaulk_sdk_view_stamp: '$3' is not a Recaulk version" >&2; return 1 ;; esac
+  _rvs_ids="$(recaulk_sdk_metadata_profile "$1" "$2")" || return 1
+  _rvs_sum="$(printf '%s\n' "$_rvs_ids" | LC_ALL=C sort | shasum -a 256 | awk '{ print $1 }')" || return 1
+  case "$_rvs_sum" in ????????????????????????????????????????????????????????????????) ;;
+    *) echo "recaulk_sdk_view_stamp: no sha256 of $2's ids" >&2; return 1 ;; esac
+  echo "$2 $3 $_rvs_sum"
+}
+
+# sdk_view_layered <inner-dir> <outer-dir> -- succeeds when every header <inner-dir>/overlay.json names (a view
+# recaulk_sdk_metadata_vfs materialized) is named by <outer-dir>/overlay.json too, onto a copy of the same
+# bytes, so a module compiled against the inner view reads the same declarations through the outer one. It
+# fails, naming each header that differs or is missing, and when the inner view names none.
+# platform: reads overlay.json as shipyard's materializer writes it: each root's "external-contents" line
+#           before its "name" line, one key to a line.
+sdk_view_layered() {
+  for _svl_d in "$1" "$2"; do
+    [ -f "$_svl_d/overlay.json" ] || { echo "sdk_view_layered: no $_svl_d/overlay.json" >&2; return 1; }
+  done
+  # One line per header the inner view names: the name, its copy in the inner view, and in the outer one, if any.
+  _svl_rows="$(awk '
+    /"external-contents"[[:space:]]*:/ { e = $0; sub(/^[^:]*:[[:space:]]*"/, "", e); sub(/".*$/, "", e) }
+    /"name"[[:space:]]*:/ { n = $0; sub(/^[^:]*:[[:space:]]*"/, "", n); sub(/".*$/, "", n)
+      if (FILENAME == ARGV[1]) outer[n] = e; else print n "\t" e "\t" outer[n]; e = "" }' "$2/overlay.json" "$1/overlay.json")"
+  [ -n "$_svl_rows" ] || { echo "sdk_view_layered: $1/overlay.json names no header" >&2; return 1; }
+  _svl_bad=0
+  _svl_tab="$(printf '\t')"
+  while IFS="$_svl_tab" read -r _svl_n _svl_e _svl_o; do
+    if [ -z "$_svl_o" ]; then
+      echo "sdk_view_layered: $2 does not name $_svl_n, which $1 does" >&2; _svl_bad=1
+    elif [ -z "$_svl_e" ] || ! cmp -s "$_svl_e" "$_svl_o"; then
+      echo "sdk_view_layered: $2 maps $_svl_n onto other bytes than $1 does" >&2; _svl_bad=1
+    fi
+  done <<EOF
+$_svl_rows
+EOF
+  return "$_svl_bad"
+}
+
 # recaulk_sdk_metadata_vfs <sdk> <recipes.json> <out-dir> <id>... -- materializes the Recaulk sdk-metadata
 # recipes <id>... of <recipes.json> (Recaulk's share/sdk-metadata) with shipyard's
 # mavericks_materialize_sdk_metadata (MavericksSDKMetadata.cmake, beside $SHIPYARD; run by ${CMAKE:-shipyard-cmake}

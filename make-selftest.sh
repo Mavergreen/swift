@@ -45,8 +45,8 @@
 #                             SDK_VIEW=<file> is the SDK view (a clang VFS overlay) the importer reads the
 #                             10.9 headers through, after Recaulk's: unset, the one the CoreFoundation,
 #                             CoreGraphics and Foundation overlays were built with,
-#                             $WORK/overlays/sdk-metadata/overlay.json, or, when that is not there, none,
-#                             with a warning naming it. SWIFTC= mode passes none: that swiftc's own.
+#                             $WORK/overlays/sdk-metadata/foundation/overlay.json, or, when that is not
+#                             there, none, with a warning naming it. SWIFTC= mode passes none: that swiftc's own.
 #                             Each run's module cache is its own, as the importer's is keyed on none of these.
 #            SWIFTC=<swiftc>  exactly `$SWIFTC -O|-Onone <file> -o <out>`: this repo's own toolchain,
 #                             on 10.9, whose defaults supply target, SDK and rpath. With SWIFT_RUNTIME_PREFIX
@@ -171,12 +171,16 @@ else
   # spec: "The overlays" -- the SDK view CoreFoundation, CoreGraphics and Foundation were built against (build.sh's
   #       FOUNDATION_VFS): their binary swiftmodules name clang declarations as that view shows them, so a test
   #       compiled against the bare 10.9 headers could fail to read them, or quietly see less API.
-  [ -n "${SDK_VIEW:-}" ] || ! [ -f "$WORK/overlays/sdk-metadata/overlay.json" ] || SDK_VIEW="$WORK/overlays/sdk-metadata/overlay.json"
+  # platform: not yet the AppKit view layered on it (APPKIT_VFS): Recaulk 20261124.2's NSImage.h there declares
+  #           `@property BOOL template` for Objective-C++ too, where `template` is a keyword, so
+  #           tests/objc/appkit_headless's objcxx builds fail; later SDKs declare the two methods there instead.
+  SDK_VIEW_DEFAULT="$WORK/overlays/sdk-metadata/foundation/overlay.json"
+  [ -n "${SDK_VIEW:-}" ] || ! [ -f "$SDK_VIEW_DEFAULT" ] || SDK_VIEW="$SDK_VIEW_DEFAULT"
   if [ -n "${SDK_VIEW:-}" ]; then
     [ -f "$SDK_VIEW" ] || { echo "make-selftest: SDK_VIEW=$SDK_VIEW is no file" >&2; exit 1; }
     IMPFLAGS="$IMPFLAGS -Xcc -ivfsoverlay -Xcc $SDK_VIEW"
   else
-    echo "make-selftest: warning: no $WORK/overlays/sdk-metadata/overlay.json (the overlays' SDK view), so the tests see the bare 10.9 headers" >&2
+    echo "make-selftest: warning: no $SDK_VIEW_DEFAULT (the overlays' SDK view), so the tests see the bare 10.9 headers" >&2
   fi
   if [ -n "${APINOTES:-}" ]; then
     [ -d "$APINOTES" ] || { echo "make-selftest: APINOTES=$APINOTES is no directory" >&2; exit 1; }

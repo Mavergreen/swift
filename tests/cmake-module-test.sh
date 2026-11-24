@@ -23,8 +23,8 @@
 #   (arm64). The package: MavergreenSwift_DIR, else this checkout's toolchain/cmake, given the toolchain
 #   by MavergreenSwift_PREFIX. Until the toolchain's swiftc applies the SDK view the Foundation overlay
 #   was built with, the test hands it to swiftc (CMAKE_Swift_FLAGS) and, since the generated header is
-#   written as that view shows the SDK, to clang (CMAKE_OBJC_FLAGS): SDK_VIEW, else the build root's,
-#   when there is one; SDK_VIEW set empty hands neither the view. SKIPs (77) when there is no such
+#   written as that view shows the SDK, to clang (CMAKE_OBJC_FLAGS): SDK_VIEW, else the build root's
+#   AppKit view, layered on the Foundation one, when there is one; SDK_VIEW set empty hands neither the view. SKIPs (77) when there is no such
 #   toolchain or it has no Foundation overlay (after the version cases), or no shipyard-cmake, ninja or
 #   clang22.
 #   SWIFT_RUNTIME_PREFIX names a runtime to run them on (DYLD_LIBRARY_PATH) other than the installed one.
@@ -89,8 +89,8 @@ SDK="${SDKROOT:-}"
 [ -n "$SDK" ] || SDK="$(MAVERICKS_SDK_SETTINGS_JSON=1 sh "$TC/libexec/mavergreen-swift/fetch_sdk.sh")" \
   || fail "could not obtain the Mac OS X 10.9 SDK"
 VIEW="${SDK_VIEW-}"
-if [ -z "${SDK_VIEW+set}" ] && [ -f "$SWIFT_BUILD/work/overlays/sdk-metadata/overlay.json" ]; then
-  VIEW="$SWIFT_BUILD/work/overlays/sdk-metadata/overlay.json"
+if [ -z "${SDK_VIEW+set}" ] && [ -f "$SWIFT_BUILD/work/overlays/sdk-metadata/appkit/overlay.json" ]; then
+  VIEW="$SWIFT_BUILD/work/overlays/sdk-metadata/appkit/overlay.json"
 fi
 echo "toolchain $TC; package $PKG; clang $OBJC; SDK $SDK; SDK view ${VIEW:-none}"
 

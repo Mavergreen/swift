@@ -8,6 +8,9 @@
 #   System is no SDK's, and leaves no output for a recipe id the file lacks. With a stand-in materializer, in
 #   any build root: the rewrite takes any spacing around a name's colon and a path holding regex and sed
 #   metacharacters, and fails, leaving nothing, when it moves no name or leaves one under the plain SDK.
+#   sdk_view_layered, on fixtures in any build root: a view layered on another names every header the other
+#   names, onto the same bytes; one that lacks a header, or maps it onto other bytes, is refused, naming the
+#   header, and so is an inner view that names none.
 #   The rest skips, saying so, without the SDKs, Recaulk or shipyard.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -49,6 +52,36 @@ echo "-- a view whose System resolves into no SDK is refused"
 mkdir -p "$T/fake/bad.sdk" "$T/fake/notsdk/System"; ln -s "$T/fake/notsdk/System" "$T/fake/bad.sdk/System"
 rc=0; stub "$T/fake/bad.sdk" 2>/dev/null || rc=$?
 [ "$rc" -ne 0 ] || fail "accepted a view whose System is in no SDK"; [ ! -e "$T/sout" ] || fail "left $T/sout"
+
+echo "-- sdk_view_layered: every header the inner view names, the outer names onto the same bytes"
+# view <dir> <name>=<bytes>...: a view as shipyard's materializer writes it, each name onto headers/<basename>.
+view() {
+  _v_d="$1"; shift; mkdir -p "$_v_d/headers"
+  { printf '{\n  "case-sensitive" : "true",\n  "roots" : \n  [\n'; _v_sep=""
+    for _v_p; do
+      _v_n="${_v_p%%=*}"; _v_f="$_v_d/headers/$(basename "$_v_n")"; printf '%s\n' "${_v_p#*=}" > "$_v_f"
+      printf '%s    {\n      "external-contents" : "%s",\n      "name" : "%s",\n      "type" : "file"\n    }' "$_v_sep" "$_v_f" "$_v_n"
+      _v_sep=",
+"
+    done
+    printf '\n  ],\n  "version" : 0\n}\n'; } > "$_v_d/overlay.json"
+}
+view "$T/l/inner" /sdk/A.h=a /sdk/B.h=b
+view "$T/l/outer" /sdk/B.h=b /sdk/C.h=c /sdk/A.h=a
+sdk_view_layered "$T/l/inner" "$T/l/outer" 2> "$T/lerr" || fail "refused a view layered on another: $(cat "$T/lerr")"
+view "$T/l/lacks" /sdk/A.h=a /sdk/C.h=c
+rc=0; sdk_view_layered "$T/l/inner" "$T/l/lacks" 2> "$T/lerr" || rc=$?
+[ "$rc" -ne 0 ] || fail "accepted an outer view that lacks /sdk/B.h"
+grep -q '/sdk/B.h' "$T/lerr" || fail "the refusal did not name /sdk/B.h: $(cat "$T/lerr")"
+view "$T/l/other" /sdk/A.h=a /sdk/B.h=changed
+rc=0; sdk_view_layered "$T/l/inner" "$T/l/other" 2> "$T/lerr" || rc=$?
+[ "$rc" -ne 0 ] || fail "accepted an outer view that maps /sdk/B.h onto other bytes"
+grep -q '/sdk/B.h' "$T/lerr" || fail "the refusal did not name /sdk/B.h: $(cat "$T/lerr")"
+view "$T/l/empty"
+rc=0; sdk_view_layered "$T/l/empty" "$T/l/outer" 2>/dev/null || rc=$?
+[ "$rc" -ne 0 ] || fail "accepted an inner view that names no header"
+rc=0; sdk_view_layered "$T/l/none" "$T/l/outer" 2>/dev/null || rc=$?
+[ "$rc" -ne 0 ] || fail "accepted an inner view with no overlay.json"
 
 SHIPYARD="${SHIPYARD_SCRIPTS:-/usr/local/mavergreen/shipyard/share/cmake/MavericksShipyard/scripts}"
 [ -f "$SHIPYARD/../MavericksSDKMetadata.cmake" ] || { echo "no shipyard MavericksSDKMetadata.cmake under $SHIPYARD/.. -- skipping"; exit 77; }
