@@ -10,7 +10,9 @@
 #   `// selftest: skip: <reason>` is not built, in any mode, and the reason is printed. A test whose leading
 #   comment lines hold `// selftest: needs the SDK view` (lib.sh's selftest_corpus_without_view) is left out
 #   without SDK_VIEW, one `skipped: <name> (needs the SDK view, ...)` line apiece, and with SDK_VIEW built
-#   through it (-Xcc -ivfsoverlay -Xcc <view> after its own flags), the other tests still without it. With
+#   through it (-Xcc -ivfsoverlay -Xcc <view> after its own flags), the other tests still without it; so is an
+#   objc/<dir>/ caller one of whose Swift files is so marked, one line per variant; after the skipped lines, one
+#   `skipped N tests that need the SDK view (SWIFTC= mode without SDK_VIEW)` counts them all. With
 #   SWIFT_RUNTIME_PREFIX set too, each
 #   compile must also ask for header padding, and each binary's installed-runtime rpath must be replaced
 #   by the prefix's; a replacement that fails must fail the bundle, and a prefix that is relative or holds
@@ -108,6 +110,8 @@ for n in appkit_overlay_test foundation_overlay_test objc_overlay_test; do
   if tar -tzf "$tarball" | grep -q "bin/$n\$"; then fail "the bundle has $n, which needs the SDK view, without one"; fi
   printf '%s\n' "$tarball_err" | grep -qxF "skipped: $n $VIEWLINE" || fail "did not say it left out $n: $tarball_err"
 done
+COUNTLINE='tests that need the SDK view (SWIFTC= mode without SDK_VIEW)'
+[ "$(printf '%s\n' "$tarball_err" | tail -1)" = "skipped 3 $COUNTLINE" ] || fail "the last line is no count of the 3 view tests left out: $tarball_err"
 
 echo "-- SWIFTC with SDK_VIEW: the tests that need the view are built through it, the others as before"
 rm -f "$T/calls"
@@ -266,6 +270,7 @@ for n in appkit-Kit appkit-Kit-v2; do
   grep -qxF "skipped: upstream/bin/$n (needs the SDK view, which SWIFTC= mode is given only by SDK_VIEW)" "$T/out" \
     || fail "SWIFTC= mode did not say it left out $n: $(cat "$T/out")"
 done
+grep -qxF "skipped 5 $COUNTLINE" "$T/out" || fail "the count is not 5 (3 tests, 2 upstream builds): $(cat "$T/out")"
 rm -f "$T/calls"
 ( unset SWIFT_RUNTIME_PREFIX; PATH="$T/bin:$PATH" SWIFTC="$T/fake-swiftc" SDK_VIEW="$T/view.json" SELFTEST_SUPPORT="$SUP" DIST="$T/dist" sh "$REPO/make-selftest.sh" ) > "$T/out" 2>&1 \
   || fail "SWIFTC= mode with SDK_VIEW failed with a layer that needs the view: $(cat "$T/out")"
@@ -376,6 +381,34 @@ if ( unset SWIFT_RUNTIME_PREFIX SDK_VIEW; PATH="$T/bin:$PATH" CLANG22_PREFIX="$T
      sh "$REPO/make-selftest.sh" > /dev/null 2> "$T/err" ); then fail "made a bundle although a caller did not build"; fi
 grep -q 'objc_hb-mrc' "$T/err" || fail "did not name the caller that failed: $(cat "$T/err")"
 rm -f "$T/c22/bin/clang"
+
+echo "-- tests/objc/<dir>/: a caller whose Swift is marked as needing the SDK view is left out of SWIFTC= mode without"
+echo "   SDK_VIEW, one line per variant and a count, and built through the view with it"
+mkdir -p "$T/ksrc/objc/kit" "$T/ksrc/objc/hb"; cp "$T/osrc/objc/hb/"* "$T/ksrc/objc/hb/"
+printf '%s\n' '// Kit.swift -- a fixture' '// selftest: needs the SDK view' 'import AppKit' > "$T/ksrc/objc/kit/Kit.swift"
+printf '%s\n' 'int main(void){return 0;}' > "$T/ksrc/objc/kit/main.m"
+printf '%s\n' '// zz_test.swift' 'print(1)' > "$T/ksrc/zz_test.swift"
+printf '#!/bin/sh\necho "$*" >> "%s/cc-calls"\nwhile [ $# -gt 0 ]; do case "$1" in -o) : > "$2"; chmod +x "$2"; shift 2;; *) shift;; esac; done\n' "$T" > "$T/c22/bin/clang"
+chmod +x "$T/c22/bin/clang"
+rm -f "$T/calls" "$T/cc-calls"
+( unset SWIFT_RUNTIME_PREFIX SDK_VIEW; PATH="$T/bin:$PATH" CLANG22_PREFIX="$T/c22" SWIFTC="$T/fake-swiftc" SELFTEST_SRC="$T/ksrc" DIST="$T/dist" \
+    sh "$REPO/make-selftest.sh" ) > "$T/out" 2>&1 || fail "SWIFTC= mode failed with a caller that needs the view: $(cat "$T/out")"
+if grep -q 'objc/kit/' "$T/calls" "$T/cc-calls"; then fail "SWIFTC= mode without SDK_VIEW built the kit caller: $(grep 'objc/kit/' "$T/calls" "$T/cc-calls")"; fi
+grep -q 'objc/hb/Lib.swift' "$T/calls" || fail "SWIFTC= mode without SDK_VIEW left out the hb caller too: $(cat "$T/calls")"
+for v in mrc arc mrc-modules arc-modules objcxx objcxx-modules; do
+  grep -qxF "skipped: objc_kit-$v $VIEWLINE" "$T/out" || fail "did not say it left out objc_kit-$v: $(cat "$T/out")"
+done
+grep -qxF "skipped 6 $COUNTLINE" "$T/out" || fail "no count of the 6 variants left out: $(cat "$T/out")"
+[ "$(grep -n "^skipped 6 " "$T/out" | cut -d: -f1)" -gt "$(grep -n '^skipped: objc_kit-objcxx-modules ' "$T/out" | cut -d: -f1)" ] \
+  || fail "the count came before the skipped lines: $(cat "$T/out")"
+rm -f "$T/calls" "$T/cc-calls"
+( unset SWIFT_RUNTIME_PREFIX; PATH="$T/bin:$PATH" CLANG22_PREFIX="$T/c22" SWIFTC="$T/fake-swiftc" SDK_VIEW="$T/view.json" SDKROOT="$T/My.sdk" \
+    SELFTEST_SRC="$T/ksrc" DIST="$T/dist" sh "$REPO/make-selftest.sh" ) > "$T/out" 2>&1 || fail "SWIFTC= mode with SDK_VIEW failed with the kit caller: $(cat "$T/out")"
+[ "$(grep -c -- "^-Xcc -ivfsoverlay -Xcc $T/view.json -emit-library .*-module-name kit " "$T/calls")" = 6 ] || fail "the kit caller's library was not built through the view: $(cat "$T/calls")"
+for v in mrc arc mrc-modules arc-modules objcxx objcxx-modules; do
+  grep -qxF "built: objc_kit-$v" "$T/out" || fail "SWIFTC= mode with SDK_VIEW did not build objc_kit-$v: $(cat "$T/out")"
+done
+if grep -q 'needs the SDK view' "$T/out"; then fail "SWIFTC= mode with SDK_VIEW still left something out: $(cat "$T/out")"; fi
 
 # lib.sh's selftest_corpus_without_view: what SWIFTC= mode builds while the toolchain's swiftc lacks the SDK view
 # (toolchain-smoke-test.sh): every test but those whose leading comment lines hold `// selftest: needs the SDK view`,

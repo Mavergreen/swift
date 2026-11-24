@@ -2,6 +2,7 @@
 // window server session, and asks this library that it loaded, and to fill a bitmap through the AppKit overlay's
 // NSRect.fill(): +fillRed: makes the rep's context current, sets device red, and fills its left half (4 of 8 pixels
 // across), with no window.
+// selftest: needs the SDK view
 
 import AppKit
 

@@ -2,6 +2,7 @@
 // calls through the generated header, and subclasses at run time. ASView overrides NSView's two initializers and nothing else,
 // as a view a nib or a frame makes does; ASController's -loadView makes an ASView, 10 wide, as one made with no nib
 // must.
+// selftest: needs the SDK view
 
 import AppKit
 

@@ -16,9 +16,11 @@
 #          below), the Foundation overlays' view with AppKit's facts layered on it. The default mode builds it like
 #          any other. SWIFTC= mode, whose compiler applies no view of its own, builds it only with SDK_VIEW set,
 #          through it (-Xcc -ivfsoverlay -Xcc <view>, after its own flags), and otherwise leaves it out, saying
-#          `skipped: <name> (needs the SDK view, which SWIFTC= mode is given only by SDK_VIEW)`; so does
-#          tests/toolchain-smoke-test.sh, from the corpus it builds, while the toolchain's own swiftc does not
-#          apply that view.
+#          `skipped: <name> (needs the SDK view, which SWIFTC= mode is given only by SDK_VIEW)`, and the same
+#          marker on any Swift file of an objc/<dir>/ caller (below) leaves out its six variants, one line apiece;
+#          after them, `skipped N tests that need the SDK view (SWIFTC= mode without SDK_VIEW)` counts every one
+#          left out so, upstream builds included. tests/toolchain-smoke-test.sh leaves the marked tests out of
+#          the corpus it builds too, while the toolchain's own swiftc does not apply that view.
 #          Two compilers:
 #            default          the swift.org toolchain build.sh expanded, for x86_64-apple-macosx10.9,
 #                             -no-stdlib-rpath and one rpath, $SWIFT_RUNTIME_PREFIX/lib/swift
@@ -241,6 +243,7 @@ upstream_tests() {
     _u_n="${_u_s##*/}"; printf '%s %s %s-%s%s %s %s\n' "$_u_a" "$_u_s" "${_u_r%%/*}" "${_u_n%.swift}" "$_u_v" "$_u_c" "$_u_k"
   done
 }
+VIEW_SKIPS=0   # what SWIFTC= mode without SDK_VIEW leaves out as needing the view, counted on the last line
 if [ -n "${SELFTEST_SUPPORT:-}" ]; then
   for d in lib modules upstream; do
     [ -d "$SELFTEST_SUPPORT/$d" ] || {
@@ -260,7 +263,7 @@ if [ -n "${SELFTEST_SUPPORT:-}" ]; then
       [ -n "$_nv_a" ] || continue
       _nv_l="${_nv_a#"$SELFTEST_SUPPORT/upstream/"}"
       if [ -f "$SELFTEST_SUPPORT/upstream/${_nv_l%%/*}/needs-the-SDK-view" ]; then
-        echo "skipped: upstream/bin/$_nv_n (needs the SDK view, which SWIFTC= mode is given only by SDK_VIEW)" >&2
+        echo "skipped: upstream/bin/$_nv_n (needs the SDK view, which SWIFTC= mode is given only by SDK_VIEW)" >&2; VIEW_SKIPS=$((VIEW_SKIPS + 1))
       else
         _nv_keep="$_nv_keep$_nv_a $_nv_s $_nv_n $_nv_rest
 "
@@ -304,7 +307,7 @@ for src in "$CORPUS"/*.swift; do
   done
   case " $VIEW_TESTS " in
     *" $n.swift "*)
-      [ -n "${SDK_VIEW:-}" ] || { echo "skipped: $n (needs the SDK view, which SWIFTC= mode is given only by SDK_VIEW)" >&2; continue; }
+      [ -n "${SDK_VIEW:-}" ] || { echo "skipped: $n (needs the SDK view, which SWIFTC= mode is given only by SDK_VIEW)" >&2; VIEW_SKIPS=$((VIEW_SKIPS + 1)); continue; }
       set -- "$@" -Xcc -ivfsoverlay -Xcc "$SDK_VIEW" ;;
   esac
   also="$(sed -n '/^\/\//!q; s/^\/\/ selftest: also //p' "$src")"
@@ -323,6 +326,14 @@ done
 # objc_caller_build), main.m compiled six ways.
 for d in "${SELFTEST_SRC:-$REPO/tests}"/objc/*/; do
   [ -d "$d" ] || continue
+  n="$(basename "$d")"
+  # A caller one of whose Swift files is marked `// selftest: needs the SDK view` is so marked as a whole (above).
+  if [ -n "${SWIFTC:-}" ] && [ -z "${SDK_VIEW:-}" ] && [ -n "$(selftest_corpus_without_view "$d" "$CVD/objc-$n")" ]; then
+    for v in mrc arc mrc-modules arc-modules objcxx objcxx-modules; do
+      echo "skipped: objc_$n-$v (needs the SDK view, which SWIFTC= mode is given only by SDK_VIEW)" >&2; VIEW_SKIPS=$((VIEW_SKIPS + 1))
+    done
+    continue
+  fi
   if [ -z "$OBJC_CLANG" ]; then
     OBJC_CLANG="$(sh "$REPO/fetch-clang22.sh")/bin/clang" || { echo "make-selftest: fetch-clang22.sh failed" >&2; exit 1; }
   fi
@@ -330,7 +341,6 @@ for d in "${SELFTEST_SRC:-$REPO/tests}"/objc/*/; do
   if [ -z "${OBJD:-}" ]; then
     OBJD="$(mktemp -d "${TMPDIR:-/tmp}/make-selftest-objc.XXXXXX")"; trap 'rm -rf "$OBJD" ${VFSD:+"$VFSD"} ${CVD:+"$CVD"}' EXIT
   fi
-  n="$(basename "$d")"
   for v in mrc arc mrc-modules arc-modules objcxx objcxx-modules; do
     # CLANG_VIEW: the view objc_clang reads, the Objective-C++ compiles' own (see the usage).
     case "$v" in objcxx*) CLANG_VIEW="$OBJCXX_SDK_VIEW" ;; *) CLANG_VIEW="${SDK_VIEW:-}" ;; esac
@@ -374,4 +384,5 @@ cp "$REPO/tests/run-selftest.sh" "$B/run-selftest.sh"; chmod +x "$B/run-selftest
 NOX=""
 if tar --no-xattrs -cf /dev/null "$REPO/make-selftest.sh" >/dev/null 2>&1; then NOX="--no-xattrs"; fi
 ( cd "$DIST" && COPYFILE_DISABLE=1 tar $NOX -czf "$NAME.tar.gz" "$NAME" && rm -rf "$NAME" )
+[ "$VIEW_SKIPS" -eq 0 ] || echo "skipped $VIEW_SKIPS tests that need the SDK view (SWIFTC= mode without SDK_VIEW)" >&2
 echo "$DIST/$NAME.tar.gz"
