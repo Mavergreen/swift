@@ -77,12 +77,15 @@ func fillUsed() {
     NSRect(x: 0, y: 0, width: 4, height: 4).fill()
   }
   check(pixel(rep, 1, 1) == [255, 0, 0, 255], "fillUsed: pixel (1,1) is \(pixel(rep, 1, 1)) after fill(), not device red")
-  // NSColor.red, colour-matched into the device-RGB rep (see the header): reddish, not exact.
-  drawing(into: rep, "fillUsed") {
+  // NSColor.red, colour-matched into the device-RGB rep (see the header): reddish, not exact. A fresh, zeroed rep,
+  // so a fill that drew nothing leaves [0, 0, 0, 0] and fails.
+  guard let calibrated = newRep() else { check(false, "fillUsed: a second 4x4 bitmap"); return }
+  check(pixel(calibrated, 1, 1) == [0, 0, 0, 0], "fillUsed: the second bitmap's pixel (1,1) is \(pixel(calibrated, 1, 1)), not cleared")
+  drawing(into: calibrated, "fillUsed") {
     NSColor.red.set()
     NSRect(x: 0, y: 0, width: 4, height: 4).fill()
   }
-  let p = pixel(rep, 1, 1)
+  let p = pixel(calibrated, 1, 1)
   check(p[0] >= 200 && p[1] <= 64 && p[2] <= 64 && p[3] == 255, "fillUsed: pixel (1,1) is \(p) after NSColor.red's fill(), not reddish")
   drawing(into: rep, "fillUsed") {
     NSColor.clear.set()
