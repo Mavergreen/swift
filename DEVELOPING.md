@@ -16,6 +16,9 @@ jobs, one after the other:
 2. `build`: the same run's cross toolchain compiles the 10.9 toolchain's Swift half. Its C++ half is
    compiled by mavericks-clang-22. Its standard library and builtins are the cross package's own bytes.
 
+A run that publishes builds both jobs cold. Only a run that does not publish, whatever started it,
+compiles through ccache (INGREDIENTS.md says when a run publishes).
+
 CI never builds with an earlier Mavergreen release. On OS X 10.9, `self-host.sh` rebuilds the 10.9
 toolchain with the previous release, the only Swift compiler that runs there. The two chains share no
 seed, so a 10.9 rebuild that is the release's bytes shows that neither seed changed what it built.

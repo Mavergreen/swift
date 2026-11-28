@@ -31,6 +31,9 @@
 #   crossing from another run must be checked for this commit and release.yml first. Every job on a macos-* runner,
 #   in any workflow, is declared in INGREDIENTS.md as `- macos-runner:<file>:<job>: <reason, exit>`, and no Linux
 #   job runs on one.
+#   build-cross and build, whose pkgs ship, build cold in a run that publishes: MAVERICKS_USE_CCACHE is 0 then and 1
+#   otherwise, set once in the job's env (never through $GITHUB_ENV); they restore and save ccache only when it is 1,
+#   and build-toolchain.sh launches ccache only then.
 #   The version comes from shipyard's release-version.sh alone, in release-mode.sh's mode, and a version-check job on
 #   Linux checks it with check-release-version.sh, in that mode, --publishing as the run decided; every macOS job and
 #   publish reach version-check through needs:, no pushed tag starts a run, and publish names product swift-runtime
@@ -163,6 +166,61 @@ coro_mutant() {
 coro_mutant "a coroutine frame test that may skip" 's/CORO_FRAME_ORDER_REQUIRED=1 sh tests/sh tests/'
 coro_mutant "a build without the coroutine frame test" '/coro-frame-order-test/d'
 coro_mutant "a coroutine frame test with no cross toolchain before it" '/^      - name: Unpack the same run.s cross toolchain$/d'
+
+# A publishing run builds cold: build-cross and build, whose pkgs ship, turn MAVERICKS_USE_CCACHE off when the
+# version job says the run publishes, and on otherwise, once, for the whole job; they restore and save their ccache
+# only when it is on, and their statistics step says a run built cold. build-toolchain.sh, the one script that
+# compiles through ccache, launches it only when MAVERICKS_USE_CCACHE is 1.
+step() { awk -v n="      - name: $2" '$0 == n { s = 1; print; next } s && /^      - / { exit } s' "$1"; }
+cold() {
+  for cjob in build-cross build; do
+    awk -v j="  $cjob:" '$0 == j { on = 1; next } /^  [a-z-]+:$/ { on = 0 } on' "$1" > "$T/cj"
+    grep -qxF "      MAVERICKS_USE_CCACHE: \${{ needs.version.outputs.publish == 'true' && '0' || '1' }}" "$T/cj" \
+      || { echo "$cjob does not turn ccache off for a publishing run and on for any other"; return 1; }
+    [ "$(grep -c 'MAVERICKS_USE_CCACHE:' "$T/cj")" = 1 ] || { echo "$cjob sets MAVERICKS_USE_CCACHE more than once"; return 1; }
+    case "$cjob" in build-cross) rs="Restore ccache (cross)"; ss="Save ccache (cross), even when the build or a later step fails" ;;
+                   *) rs="Restore ccache"; ss="Save ccache, even when the build or a later step fails" ;; esac
+    step "$T/cj" "$rs" > "$T/cr"
+    grep -q '^        uses: actions/cache@' "$T/cr" || { echo "$cjob restores no ccache, even in a run that publishes nothing"; return 1; }
+    grep -qxF "        if: env.MAVERICKS_USE_CCACHE == '1'" "$T/cr" || { echo "$cjob restores its ccache in a publishing run"; return 1; }
+    step "$T/cj" "$ss" > "$T/cs"
+    grep -q '^        uses: actions/cache/save@' "$T/cs" || { echo "$cjob saves no ccache, even in a run that publishes nothing"; return 1; }
+    grep -qxF "        if: \${{ !cancelled() && steps.toolchain.outcome != 'skipped' && env.MAVERICKS_USE_CCACHE == '1' }}" "$T/cs" \
+      || { echo "$cjob saves a ccache in a publishing run"; return 1; }
+    if grep -q 'MAVERICKS_USE_CCACHE=.*GITHUB_ENV' "$T/cj"; then echo "$cjob sets MAVERICKS_USE_CCACHE through \$GITHUB_ENV"; return 1; fi
+    step "$T/cj" "ccache statistics" | grep -qF '"$MAVERICKS_USE_CCACHE" != 1 ]; then echo "a publishing run: built cold, no ccache"' \
+      || { echo "$cjob's log does not say a publishing run built cold"; return 1; }
+  done
+  grep -qxF 'if [ "${MAVERICKS_USE_CCACHE:-0}" = 1 ] && command -v ccache >/dev/null 2>&1; then' "$2" \
+    && [ "$(grep -c 'COMPILER_LAUNCHER=ccache' "$2")" = 1 ] \
+    && grep -B1 'COMPILER_LAUNCHER=ccache' "$2" | grep -qF 'if [ "${MAVERICKS_USE_CCACHE:-0}" = 1 ]' \
+    || { echo "build-toolchain.sh launches ccache whatever MAVERICKS_USE_CCACHE says"; return 1; }
+}
+BT="$REPO/build-toolchain.sh"
+cold "$W" "$BT" > "$T/why" || fail "release.yml: $(cat "$T/why")"
+cold_mutant() { sed "$2" "$W" > "$T/mutant.yml"; cmp -s "$W" "$T/mutant.yml" && fail "the mutant where $1 changed nothing"
+  if cold "$T/mutant.yml" "$BT" > "$T/why"; then fail "accepted $1"; fi; echo "  refused $1: $(cat "$T/why")"; }
+for job in build-cross build; do
+  case "$job" in build-cross) r='Restore ccache (cross)'; next='build' ;; *) r='Restore ccache'; next='collect' ;; esac
+  rng="/^  $job:\$/,/^  $next:\$/"
+  cold_mutant "a $job that uses ccache when it publishes" "$rng s/^      MAVERICKS_USE_CCACHE: .*/      MAVERICKS_USE_CCACHE: \"1\"/"
+  cold_mutant "a $job that never uses ccache" "$rng s/^      MAVERICKS_USE_CCACHE: .*/      MAVERICKS_USE_CCACHE: \"0\"/"
+  cold_mutant "a $job whose toolchain step turns ccache back on" "$rng { /^        run: \.\/build-toolchain\.sh/i\\
+        env: { MAVERICKS_USE_CCACHE: \"1\" }
+}"
+  cold_mutant "a $job that restores its ccache when it publishes" "$rng { /^      - name: $r\$/{n;/^        if: /d;}; }"
+  cold_mutant "a $job that never restores its ccache" "$rng { /^      - name: $r\$/,/^          restore-keys: /d; }"
+  cold_mutant "a $job that saves a ccache when it publishes" "$rng s/ \&\& env\.MAVERICKS_USE_CCACHE == '1' }}\$/ }}/"
+  cold_mutant "a $job that saves a ccache whatever its condition says" "$rng s/^        if: \${{ !cancelled() \&\& steps\.toolchain\.outcome != 'skipped' \&\& env\.MAVERICKS_USE_CCACHE == '1' }}\$/        if: \${{ always() || !cancelled() \&\& steps.toolchain.outcome != 'skipped' \&\& env.MAVERICKS_USE_CCACHE == '1' }}/"
+  cold_mutant "a $job that turns ccache back on through \$GITHUB_ENV" "$rng { /^      - name: Build the .* toolchain (swift-frontend/i\\
+      - run: echo MAVERICKS_USE_CCACHE=1 >> \"\$GITHUB_ENV\"
+}"
+  cold_mutant "a $job whose log does not say it built cold" "$rng s/echo \"a publishing run: built cold, no ccache\"/:/"
+done
+sed 's/^if \[ "\${MAVERICKS_USE_CCACHE:-0}" = 1 \] && command -v ccache/if command -v ccache/' "$BT" > "$T/bt.sh"
+cmp -s "$BT" "$T/bt.sh" && fail "the build-toolchain.sh mutant changed nothing"
+if cold "$W" "$T/bt.sh" > "$T/why"; then fail "accepted a build-toolchain.sh that ignores MAVERICKS_USE_CCACHE"; fi
+echo "  refused a build-toolchain.sh that ignores MAVERICKS_USE_CCACHE: $(cat "$T/why")"
 
 mutant() {
   sed "$2" "$W" > "$T/mutant.yml"

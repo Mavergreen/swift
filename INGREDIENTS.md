@@ -438,6 +438,11 @@ from `SWIFT_VERSION` in `pins.env`. `release.yml` derives the version once, with
 The caller declares `own-upstream-paths: pins.env:SWIFT_VERSION` — a *key*, not a path, because both
 kinds of pin live in one file. Without it a Swift bump would publish twice.
 
+A run that publishes, either way, builds cold: `build-cross` and `build` restore no ccache, compile without
+it and save none, and their `ccache statistics` step says so. Only a run that does not publish (a pull
+request's, a push whose release already exists, a dispatch without `local_release`) compiles through ccache,
+for quicker feedback.
+
 ## Every Swift bump merges on green, the real-10.9 gate included
 
 The runtime patches are cut against specific stdlib and runtime internals, so a bump that merely builds

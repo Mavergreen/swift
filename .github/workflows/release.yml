@@ -172,7 +172,10 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 355   # the same cap as build's: LLVM and swift-frontend, hours cold
     env:
-      MAVERICKS_USE_CCACHE: "1"   # build-toolchain.sh launches its compilers through ccache
+      # build-toolchain.sh launches its compilers through ccache, but only in a run that publishes nothing.
+      # spec: INGREDIENTS.md "How a bump reaches a release" -- a publishing run builds cold: it restores, uses
+      # and saves no ccache.
+      MAVERICKS_USE_CCACHE: ${{ needs.version.outputs.publish == 'true' && '0' || '1' }}
     outputs:
       digest: ${{ steps.digest.outputs.digest }}
     steps:
@@ -184,11 +187,13 @@ jobs:
         uses: Mavergreen/shipyard/.github/actions/install@v1
 
       - name: Ensure ccache
+        if: env.MAVERICKS_USE_CCACHE == '1'
         run: command -v ccache >/dev/null 2>&1 || brew install ccache
 
       # Its own key, disjoint from build's: the arm64 build's objects are not the native build's. The
       # restore prefix (`ccache-<os>-cross-swift-`) is not a prefix of build's key either.
       - name: Restore ccache (cross)
+        if: env.MAVERICKS_USE_CCACHE == '1'
         uses: actions/cache@v6
         with:
           path: ~/Library/Caches/ccache
@@ -225,18 +230,19 @@ jobs:
       - name: Disk before the toolchain build
         run: df -h "$RUNNER_TEMP" | tail -1
 
-      - name: Build the cross toolchain (swift-frontend, lld and clang for arm64 / macOS 11; ccache)
+      - name: Build the cross toolchain (swift-frontend, lld and clang for arm64 / macOS 11; ccache on feedback runs)
         id: toolchain
         run: ./build-toolchain.sh --host arm64
 
       - name: ccache statistics
         if: ${{ !cancelled() && steps.toolchain.outcome != 'skipped' }}
         run: |
-          if command -v ccache >/dev/null 2>&1; then ccache -s; else echo "no ccache on PATH: no statistics"; fi
+          if [ "$MAVERICKS_USE_CCACHE" != 1 ]; then echo "a publishing run: built cold, no ccache"
+          elif command -v ccache >/dev/null 2>&1; then ccache -s; else echo "no ccache on PATH: no statistics"; fi
 
       # As in build: a cold build that fails late must not lose hours of ccache.
       - name: Save ccache (cross), even when the build or a later step fails
-        if: ${{ !cancelled() && steps.toolchain.outcome != 'skipped' }}
+        if: ${{ !cancelled() && steps.toolchain.outcome != 'skipped' && env.MAVERICKS_USE_CCACHE == '1' }}
         uses: actions/cache/save@v6
         with:
           path: ~/Library/Caches/ccache
@@ -379,7 +385,10 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 355   # safety cap under GitHub's 360; the toolchain cross-build is hours cold (mavergreen-clang's cap)
     env:
-      MAVERICKS_USE_CCACHE: "1"   # build-toolchain.sh launches its compilers through ccache
+      # build-toolchain.sh launches its compilers through ccache, but only in a run that publishes nothing.
+      # spec: INGREDIENTS.md "How a bump reaches a release" -- a publishing run builds cold: it restores, uses
+      # and saves no ccache.
+      MAVERICKS_USE_CCACHE: ${{ needs.version.outputs.publish == 'true' && '0' || '1' }}
     outputs:
       digest: ${{ steps.digest.outputs.digest }}
     steps:
@@ -400,10 +409,12 @@ jobs:
         uses: Mavergreen/shipyard/.github/actions/install@v1
 
       - name: Ensure ccache
+        if: env.MAVERICKS_USE_CCACHE == '1'
         run: command -v ccache >/dev/null 2>&1 || brew install ccache
 
       # Content-addressed, so a stale entry can only miss, never change a result.
       - name: Restore ccache
+        if: env.MAVERICKS_USE_CCACHE == '1'
         uses: actions/cache@v6
         with:
           path: ~/Library/Caches/ccache
@@ -459,7 +470,7 @@ jobs:
       - name: Disk before the toolchain build
         run: df -h "$RUNNER_TEMP" | tail -1
 
-      - name: Build the native toolchain (swift-frontend, lld and clang for 10.9; its Swift half by the cross toolchain; ccache)
+      - name: Build the native toolchain (swift-frontend, lld and clang for 10.9; its Swift half by the cross toolchain; ccache on feedback runs)
         id: toolchain
         run: ./build-toolchain.sh
 
@@ -467,13 +478,14 @@ jobs:
       - name: ccache statistics
         if: ${{ !cancelled() && steps.toolchain.outcome != 'skipped' }}
         run: |
-          if command -v ccache >/dev/null 2>&1; then ccache -s; else echo "no ccache on PATH: no statistics"; fi
+          if [ "$MAVERICKS_USE_CCACHE" != 1 ]; then echo "a publishing run: built cold, no ccache"
+          elif command -v ccache >/dev/null 2>&1; then ccache -s; else echo "no ccache on PATH: no statistics"; fi
 
       # The restore step saves only when the whole job succeeds, and a cold build that fails late would
       # lose hours of ccache (mavergreen-clang's pattern: a cache key can never be overwritten, so this
       # saves under a per-run key the restore prefix finds).
       - name: Save ccache, even when the build or a later step fails
-        if: ${{ !cancelled() && steps.toolchain.outcome != 'skipped' }}
+        if: ${{ !cancelled() && steps.toolchain.outcome != 'skipped' && env.MAVERICKS_USE_CCACHE == '1' }}
         uses: actions/cache/save@v6
         with:
           path: ~/Library/Caches/ccache
