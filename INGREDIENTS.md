@@ -446,27 +446,29 @@ run the real-10.9 gate. It does: `vm-test`, a required check, installs each run'
 (`Mavergreen/mavericks-vm`) and gates them there, so a bump whose patches apply and whose gate passes
 merges like any other, as the family's default has it.
 
-The gate is sized, so that upstream's tests can grow. `run-selftest.sh --gate` runs our own binaries
-500x plus 10x under Guard Malloc (36 of them) and upstream's, each included test at -O and -Onone and once per
-variant (`SELFTEST_UPSTREAM_RUNS`, default 20, plus 1 under Guard Malloc), after a `--loads` run. The lists
-include 7 Darwin, 4 ObjectiveC and 73 Concurrency tests (most of those built twice: lit runs them again in
-Swift 5 mode with NonisolatedNonsendingByDefault), 149 builds, 298 upstream binaries, 334 with ours. 49 of those
-tests have their output checked with FileCheck, 184 of the binaries.
+The gate is sized, so that upstream's tests can grow. `run-selftest.sh --gate` runs our own binaries 500x plus 10x
+under Guard Malloc (40 of them) and upstream's, each included test at -O and -Onone and once per variant
+(`SELFTEST_UPSTREAM_RUNS`, default 20, plus 1 under Guard Malloc), after a `--loads` run. The lists include 8
+Darwin, 31 ObjectiveC and 75 Concurrency tests (most of the Concurrency tests built twice: lit runs them again in
+Swift 5 mode with NonisolatedNonsendingByDefault; two ObjectiveC tests lit builds twice too), 182 builds, 364
+upstream binaries, 404 with ours. 55 of those tests have their output checked with FileCheck, 198 of the binaries.
 
-Measured on the real box (ultimate-hat, 12 cores, shared: load 3 to 5.5): the whole `--gate`, 274 binaries,
-took 70 min 41 s and passed; 280 binaries, 65 min 1 s; 310, with the Dispatch tests, 79 min 32 s (load 2 to 3;
-the bundle's 310 compiles there took 3 min 39 s); 334, with the six tests that use dispatchPrecondition, 128 min
-35 s (load 13 to 25 for its first hour, another session's build, then 2 to 5; the 334 compiles took 8 min 32 s).
-Of that, our dispatch_overlay_test's four binaries took 42 min: a run took 0.8 s, nearly all of it asleep (0.26 s
-at 310). Its sleeps and its waits that must time out were then cut to a few ms, as on a correct path no check of
-theirs can fail however long they last, and its child is polled every 2 ms: a run takes 0.31 s (its four
-binaries' 500x + 10x Guard Malloc, 10 min 32 s). Upstream's runs have their own limit,
-`SELFTEST_UPSTREAM_TIMEOUT`, 180 s. Every binary's slowest single run on the box: clock's Guard Malloc runs take
-40 to 45 s (its unguarded runs 1.3 to 1.8 s), and cancellation_handler_concurrent's -Onone Guard Malloc run takes
-65 s (100,000 tasks; 16 s at -O). async_task_cancellation_while_running takes 13.1 s a run, asleep, and
-async_task_executor_default_actor_funcs 6.0 s, asleep. Everything else is under 5 s, ours included. So 180 s
-is three to four times the box's worst. A hang still fails, three
-minutes later.
+Measured on the real box (ultimate-hat, 12 cores, shared: load 3 to 5.5): the whole `--gate`, 274 binaries, took
+70 min 41 s and passed; 280 binaries, 65 min 1 s; 310, with the Dispatch tests, 79 min 32 s (load 2 to 3; the
+bundle's 310 compiles there took 3 min 39 s); 334, with the six tests that use dispatchPrecondition, 128 min 35 s
+(load 13 to 25 for its first hour, another session's build, then 2 to 5; the 334 compiles took 8 min 32 s). Of
+that, our dispatch_overlay_test's four binaries took 42 min: a run took 0.8 s, nearly all of it asleep (0.26 s at
+310). Its sleeps and its waits that must time out were then cut to a few ms, as on a correct path no check of
+theirs can fail however long they last, and its child is polled every 2 ms: a run takes 0.31 s (its four binaries'
+500x + 10x Guard Malloc, 10 min 32 s). 404, with the Foundation overlay (30 more upstream tests, 27 of them
+ObjectiveC's, and our foundation_overlay_test's four binaries), 105 min 52 s (load about 4; the 404 compiles took
+6 min 27 s). Upstream's runs have their own limit, `SELFTEST_UPSTREAM_TIMEOUT`, 180 s. Every binary's slowest
+single run on the box: clock's Guard Malloc runs take 40 to 45 s (its unguarded runs 1.3 to 1.8 s), and
+cancellation_handler_concurrent's -Onone Guard Malloc run takes 65 s (100,000 tasks; 16 s at -O).
+async_task_cancellation_while_running takes 13.1 s a run, asleep, and async_task_executor_default_actor_funcs 6.0
+s, asleep. UnicodeUTFEncoders' Guard Malloc runs take 24 to 25 s (its unguarded runs 2.1 s). Everything else is
+under 5 s, ours included. So 180 s is three to four times the box's worst. A hang still fails, three minutes
+later.
 
 One test pair is too much for the VM under Guard Malloc. cancellation_handler_concurrent's Guard Malloc runs cost
 about 100 CPU-seconds at -O and 540 at -Onone, mostly in the kernel. The CI guest has 2 vCPUs, so the -Onone run
@@ -479,21 +481,28 @@ sleep-bound: basic_future (4 binaries x 21 runs x 4.4 s, about 370 s), clock's u
 about 125 s), async_task_cancellation_while_running (4 x 21 x 13.1 s, about 1100 s), async_task_sleep (4 x 21 x
 1.55 s, about 130 s), async_task_sleep_cancel and sleep_executor (4 x 21 x 0.79 s and 0.43 s, about 100 s),
 async_task_executor_default_actor_funcs (4 x 21 x 6.0 s, about 505 s), and our dispatch_overlay_test (4 x 510 x
-0.31 s, about 630 s), so about 2960 s. The rest is CPU-bound: 465 s of the original upstream tests', about 185 s
-of ours and 1722 s of the 44 FileCheck tests' (their 134 s a run, less 52 s of that sleeping, x 21: the 49
-FileCheck tests less the 5 the Dispatch tests brought, of which async_task_sleep and async_task_sleep_cancel are
-counted among the sleep-bound suites above and custom_executors_globalActor, mainactor and
-async_task_executor_unstructured_task_ownership run in next to no time, as do the other new executor tests),
-about 2370 s. At Release 1's VM-to-box CPU ratio of 0.42 (run 40272925587), that rest takes about 995 s. The VM
-gate is then about 2960 + 995 = 3955 s, 66 min. Compiling in the VM costs more: 334 binaries at a pessimistic
-15 s each is 84 min. Install and smoke are allowed 18 min, a pessimistic allowance (the old estimate's hour less
-its compiles and gate; the whole old vm-test measured about 31 min). Install, compiles, gate and smoke total
-about 168 min at the worst, so `vm-test`'s `timeout-minutes` is 335, about twice that, under GitHub's 360.
-20 runs stay: 20 plus 1 under Guard Malloc is a short, deterministic-test budget.
+0.31 s, about 630 s), so about 2960 s. The rest is CPU-bound: 465 s of the original upstream tests', about 320 s
+of ours (foundation_overlay_test's four binaries 134 s of it), 230 s of the 66 binaries the Foundation overlay
+brought (UnicodeUTFEncoders' four 132 s of it; one run of each, plain and under Guard Malloc, timed on the box)
+and 1722 s of the 44 FileCheck tests' (their 134 s a run, less 52 s of that sleeping, x 21: the 55 FileCheck tests
+less the six new ones, actor_detach, task_immediate_mainactor_isolation, EmptyCollectionSingletonRealization,
+NSObject, Nil and objc-array-slice, counted among the 66 binaries above, and less the 5 the Dispatch tests
+brought, of which async_task_sleep and async_task_sleep_cancel are counted among the sleep-bound suites above and
+custom_executors_globalActor, mainactor and async_task_executor_unstructured_task_ownership run in next to no
+time, as do the other new executor tests), about 2735 s. At Release 1's VM-to-box CPU ratio of 0.42 (run
+40272925587), that rest would take about 1150 s, and the VM gate about 2960 + 1150 = 4110 s, 69 min. The VM
+measured more: in run 46149316821 its `--loads` and `--gate` took 95 min (3 min 57 s and 91 min 12 s). From the
+`--gate`'s 91 min, (5472 - 2960) / 2735, this gate's CPU-bound part ran there at about 0.92 of the box's time, not
+0.42, and the budget takes the measured 95 min. Compiling in the VM is allowed a pessimistic 15 s a binary, 101
+min for 404 (that run's took about 4 min). Install and smoke are allowed 18 min, a pessimistic allowance (the old
+estimate's hour less its compiles and gate; that run's took about 6 min). Install, compiles, gate and smoke total
+about 214 min at the worst; the whole vm-test took 106 min in that run, and vm-test-prebuilt, which compiles
+nothing, 96. `vm-test`'s `timeout-minutes` is 355, the most under GitHub's 360: 1.7 times that worst case, where
+it used to be twice. 20 runs stay: 20 plus 1 under Guard Malloc is a short, deterministic-test budget.
 
-The 335 minutes can grow only to 355, the most under GitHub's 360, so once tests add more than about 10 min of
-worst case, the gate must first be made shorter by what they add: each added binary is 15 s of compiles plus its
-run time x 21 (x 510 for one of ours).
+The 355 minutes cannot grow, so before tests add to the worst case, the gate must first be made shorter by what
+they add: each added binary is 15 s of compiles plus its run time x 21 (x 510 for one of ours). Re-deriving the
+compile allowance from measured guest compiles would give the most room back.
 
 Owed: upstream tests the gate excludes because 10.9 or this release lacks something, each owed
 until its blocker goes (the reasons are in `tests/upstream/*.list`):

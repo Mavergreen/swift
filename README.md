@@ -5,9 +5,9 @@ Swift runtime and toolchain for Mac OS X 10.9 Mavericks.
 ## Runtime
 
 Included: strings, collections, closures, generics, protocols, classes, ARC, `if #available`, Concurrency, and the
-`Darwin`, `ObjectiveC` and `Dispatch` runtime libraries.
+`Darwin`, `ObjectiveC`, `Dispatch`, `CoreFoundation`, `CoreGraphics` and `Foundation` runtime libraries.
 
-Not yet included: Foundation, AppKit, Macros.
+Not yet included: AppKit, Macros.
 
 ### Concurrency and the newer language and library
 
@@ -33,8 +33,8 @@ package's own install location, which a copy inside an app does not have; dyld t
 rpaths. No release bundles libc++ yet.
 
 The runtime package carries only the libraries, which run programs already built. To compile a program
-that does `import Darwin`, `import ObjectiveC` or `import Dispatch`, install a toolchain package: the modules
-ship there.
+that does `import Darwin`, `import ObjectiveC`, `import Dispatch` or `import Foundation`, install a toolchain
+package: the modules ship there.
 
 `import Darwin` gives the C library as Swift sees it: `errno`, `getenv`, `exit`, the math functions,
 `stat`, `open` and the rest of the C headers in the 10.9 SDK, with Swift's `Int32`-and-pointer overloads
@@ -49,6 +49,20 @@ functions macOS 10.10 and 10.12 added: `dispatchPrecondition`, `DispatchWorkItem
 `DispatchQueue.qos` and the user-data-replace source. INGREDIENTS.md lists them, what brings each back, and
 how the restored APIs behave on 10.9 (and, on 10.10 and 10.11, that an initially inactive queue drops its QoS). Recaulk's Dispatch declarations follow the SDK `swiftc` uses by default,
 or `SDKROOT`'s; a program built with its own `-sdk` gets that SDK's own Dispatch module map, without them.
+
+`import Foundation` gives Swift 5.4's Foundation overlay over 10.9's own Foundation, with its CoreFoundation and
+CoreGraphics overlays: `Data`, `URL`, `Date`, `Calendar`, `IndexPath`, `Notification`, `JSONEncoder` and
+`JSONDecoder`, `PropertyListEncoder` and `PropertyListDecoder`, the bridging of `String`, `Array`, `Dictionary`
+and `Set` to their `NS` classes, `CGRect`, `CGPoint` and the rest. What the 5.4 overlay builds on API that macOS
+10.10 or later added, which the 10.9 SDK does not declare and Recaulk does not supply, is removed on every macOS:
+`URLQueryItem`, `URLComponents`' `string` and ranges, URL person-name components, `URL` and `String` API past
+what 10.9's `NSURL` and `NSString` declare, URL resource values whose keys are 10.10 to 10.13, `NSCoder`'s
+top-level decoding, `UndoManager` registration with a handler, the ISO 8601 JSON date strategy, `Progress`
+properties of 10.13, `URLRequest`'s network-access constraints, the `URLSession` extensions of 10.12 and 10.15,
+`URLCache`'s directory initializer, `NSError`'s user-info provider and 10.15 keys, and the coders' Combine
+conformances. `DateInterval` is there, but bridges to no class (`NSDateInterval` is 10.12). JSON top-level
+fragments are read everywhere and written on macOS 10.15 and later. NOTICE lists each change made to the overlay's
+sources for 10.9, and each removal's patch, under `patches/overlays/`, names the declaration that would bring it back.
 
 `swiftc` reads the 10.9 SDK as this release's overlays were built against it: with Recaulk's declarations
 over its headers (nullability, generics, properties), made once from your SDK into

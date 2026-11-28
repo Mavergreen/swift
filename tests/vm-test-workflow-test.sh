@@ -41,7 +41,7 @@ check() {
   grep -qx '    needs: \[version, build-cross, build\]' "$T/rj" || { echo "vm-test does not need build-cross and build"; return 1; }
   for j in rj lj; do
     grep -qx '    runs-on: ubuntu-latest' "$T/$j" || { echo "a 10.9 gate job ($j) does not run on ubuntu-latest"; return 1; }
-    grep -qE '^    timeout-minutes: 335( |$)' "$T/$j" || { echo "a 10.9 gate job ($j) has not vm-test's 335-minute timeout"; return 1; }
+    grep -qE '^    timeout-minutes: 355( |$)' "$T/$j" || { echo "a 10.9 gate job ($j) has not vm-test's 355-minute timeout"; return 1; }
     grep -qx '      packages: write' "$T/$j" && grep -qx '      contents: read' "$T/$j" || { echo "a 10.9 gate job ($j) is not given contents: read and packages: write"; return 1; }
     awk '/uses: actions\/checkout@/ { c = NR } /^        uses: \.\/\.github\/actions\/vm-test$/ { a = NR } /^        uses: Mavergreen\/mavericks-vm@v1$/ { v = NR }
          END { exit !(c && c < a && a < v) }' "$T/$j" || { echo "a 10.9 gate job ($j) does not check out, fetch with .github/actions/vm-test, then boot the guest"; return 1; }
@@ -178,7 +178,7 @@ rmutant "the build job smokes under Rosetta again" 's|^      - name: Build swift
       - name: Build swift-runtime-updater.app|'
 rmutant "vm-test boots no VM" 's|Mavergreen/mavericks-vm@v1|actions/checkout@v7|'
 rmutant "vm-test fetches without the action" 's|^        uses: ./.github/actions/vm-test$|        uses: ./.github/actions/other|'
-rmutant "vm-test has a shorter timeout" 's/^    timeout-minutes: 335 .*/    timeout-minutes: 60/'
+rmutant "vm-test has a shorter timeout" 's/^    timeout-minutes: 355 .*/    timeout-minutes: 60/'
 rmutant "vm-test installs nothing" 's/sudo installer -pkg/echo installer -pkg/'
 rmutant "vm-test installs no libcxx22" 's|libcxx/libcxx22-\*\.pkg ||'
 rmutant "vm-test does not upgrade from the previous release" 's| prev/swift-runtime-\*\.pkg prev/swift-toolchain-\[0-9\]\*\.pkg$||'
