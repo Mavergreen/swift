@@ -748,8 +748,8 @@ jobs:
             /usr/local/mavergreen/bin/swiftc -version
             # spec: INGREDIENTS.md "Every Swift bump merges on green, the real-10.9 gate included" -- FileCheck (clang22's) checks the gate's output, so clang22 and Longboat go in before the self-test is built.
             install longboat/longboat-[0-9]*.pkg
-            # platform: mavericks-clang-22's preinstall refuses without Longboat's 10.9 SDK (dev.mavergreen.longboat.sdk109) installed.
-            sudo /usr/local/mavergreen/bin/longboat sdk install 10.9
+            # platform: mavericks-clang-22 up to .34 (components/clang22/version) has a preinstall that refuses without Longboat's 10.9 SDK under its old name, dev.mavergreen.longboat.sdk109; Longboat 20261129.1+ installs sdk10-9 unless told --as sdk109. Drop --as with clang22 .35, which requires sdk10-9.
+            sudo /usr/local/mavergreen/bin/longboat sdk install 10.9 --as sdk109
             install clang22/mavericks-clang-22-native-*.pkg
             # Upstream's tests too (dist/selftest-support, build-cross's). Their support modules are binary
             # .swiftmodule files, which only the compiler that wrote them reads: build-cross's cross toolchain,
@@ -1238,8 +1238,8 @@ jobs:
             echo "the runtime's updater launched (exit $rc after 10 s)"
             # spec: INGREDIENTS.md "Every Swift bump merges on green, the real-10.9 gate included" -- FileCheck (clang22's) checks the gate's output.
             install longboat/longboat-[0-9]*.pkg
-            # platform: mavericks-clang-22's preinstall refuses without Longboat's 10.9 SDK (dev.mavergreen.longboat.sdk109) installed.
-            sudo /usr/local/mavergreen/bin/longboat sdk install 10.9
+            # platform: mavericks-clang-22 up to .34 (components/clang22/version) has a preinstall that refuses without Longboat's 10.9 SDK under its old name, dev.mavergreen.longboat.sdk109; Longboat 20261129.1+ installs sdk10-9 unless told --as sdk109. Drop --as with clang22 .35, which requires sdk10-9.
+            sudo /usr/local/mavergreen/bin/longboat sdk install 10.9 --as sdk109
             install clang22/mavericks-clang-22-native-*.pkg
             # spec: tests/run-selftest.sh's --loads -- a bundle built elsewhere must load every libswift* from this runtime, or not be gated.
             # platform: Guard Malloc makes cancellation_handler_concurrent too slow for the 2-vCPU guest; real 10.9 covers it (INGREDIENTS.md on-target:cancellation-gmalloc).
