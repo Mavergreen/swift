@@ -91,7 +91,7 @@ check() {
        /\/usr\/local\/bin\/mavergreen check$/ { c = NR }
        /DYLD_BIND_AT_LAUNCH=1 "\$u" --background/ { u = NR }
        /install longboat\/longboat-\[0-9\]\*\.pkg$/ { l = NR }
-       /sudo \/usr\/local\/mavergreen\/bin\/longboat sdk install 10\.9 --as sdk109$/ { d = NR }
+       /sudo \/usr\/local\/mavergreen\/bin\/longboat sdk install 10\.9$/ { d = NR }
        /install clang22\/mavericks-clang-22-native-\*\.pkg$/ { k = NR }
        /tar -xzf \.\.\/dist\/swift-runtime-selftest\.tar\.gz/ { x = NR }
        END { exit !(a && a < c && c < u && u < l && l < d && d < k && k <= x) }' "$T/prebuilt" \
@@ -113,7 +113,7 @@ check() {
        /sh make-selftest\.sh$/ { m = NR }
        /run-selftest\.sh --gate/ { g = NR }
        /install longboat\/longboat-\[0-9\]\*\.pkg$/ { l = NR }
-       /sudo \/usr\/local\/mavergreen\/bin\/longboat sdk install 10\.9 --as sdk109$/ { d = NR }
+       /sudo \/usr\/local\/mavergreen\/bin\/longboat sdk install 10\.9$/ { d = NR }
        /install clang22\/mavericks-clang-22-native-\*\.pkg$/ { k = NR }
        /sh tests\/toolchain-smoke-test\.sh/ { s = NR }
        END { exit !(a && a < b && b < c && c < l && l < d && d < k && k < m && m < g && g < s) }' "$T/compile" \
@@ -187,8 +187,8 @@ rmutant "the family install is not checked" 's|/usr/local/bin/mavergreen check$|
 rmutant "clang22 is installed only after the gate" '/^            install clang22\/mavericks-clang-22-native-\*\.pkg$/d; s|^\(              sh swift-runtime-selftest/run-selftest.sh --gate ) \|\| exit 1\)$|\1\
             install clang22/mavericks-clang-22-native-*.pkg|'
 rmutant "Longboat is not installed before clang22" '/^            install longboat\/longboat-\[0-9\]\*\.pkg$/d'
-rmutant "the 10.9 SDK is not installed before clang22" '/longboat sdk install 10\.9 --as sdk109$/d'
-rmutant "the 10.9 SDK is installed under a name clang22 .34 does not check" 's/longboat sdk install 10\.9 --as sdk109$/longboat sdk install 10.9/'
+rmutant "the 10.9 SDK is not installed before clang22" '/longboat sdk install 10\.9$/d'
+rmutant "the 10.9 SDK is installed under the old name clang22 .35 does not check" 's/longboat sdk install 10\.9$/longboat sdk install 10.9 --as sdk109/'
 rmutant "the native smoke does not run" 's|sh tests/toolchain-smoke-test\.sh|true|'
 rmutant "the native smoke may skip" 's/\[ "\$rc" -ne 77 \]/true/'
 rmutant "the self-test is built by another swiftc" 's|SWIFTC=/usr/local/mavergreen/bin/swiftc |SWIFTC=/tmp/swiftc |'
