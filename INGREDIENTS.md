@@ -14,11 +14,12 @@ was merged in (2026-09) and deleted (2026-10). Its 6.4.0 installer mirror is now
 | Swift release (own upstream) | `SWIFT_VERSION` + `SWIFT_SHA` + `SWIFT_TARBALL_SHA256` in `pins.env` | ✅ `github-tags` on `swiftlang/swift`, grouped with llvm-project; patch, minor and major alike merge on green, the real-10.9 gate included (below); the tarball's SHA-256 is written on the PR's branch by the pins bot (below) | auto-cuts `<upstream>-mavericks.1` on the push to main |
 | swiftlang/llvm-project commit | `LLVM_SWIFT_RELEASE` + `LLVM_SHA` + `LLVM_TARBALL_SHA256` in `pins.env` | ✅ `github-tags` on `swiftlang/llvm-project`, in the same "Swift release" PR; the SHA-256 as for Swift | moves only WITH the Swift pin: `build-llvm.sh` fails unless `LLVM_SWIFT_RELEASE` equals `SWIFT_VERSION` and `LLVM_SHA` is llvm-project's `swift-<SWIFT_VERSION>-RELEASE` |
 | swiftlang/swift-cmark commit | `CMARK_SWIFT_RELEASE` + `CMARK_SHA` + `CMARK_TARBALL_SHA256` in `pins.env` | ✅ `github-tags` on `swiftlang/swift-cmark`, in the same "Swift release" PR; the SHA-256 as for Swift | moves only WITH the Swift pin: `build-toolchain.sh` runs `check_release_pin` on it |
-| mavericks-clang-22 cross toolchain (compiles the 10.9-hosted toolchain and compiler-rt's builtins, and its `llvm-libtool-darwin`, `llvm-ar`, `llvm-ranlib` and `llvm-lipo` make their archives, and its `FileCheck` checks the upstream tests' output in the gate; on OS X 10.9, `self-host.sh` uses the native package of the same release, and vm-test installs it before the gate is built) | `CLANG22_VERSION` in `pins.env` | ✅ `github-releases` on `Mavergreen/clang-22`, `-mavericks.N` versioning | auto-repackages `-mavericks.(N+1)` |
-| libcxx22, the family's shared libc++ (the stdlib's C++ compiles against the pinned clang22's libc++ headers and links libcxx22's `libc++.1.dylib`; the runtime and native toolchain pkgs require it at install) | `CLANG22_VERSION` in `pins.env`: one clang-22 release publishes clang22, clang22-cross and libcxx22 under one version | ✅ with the clang22 pin (`github-releases` on `Mavergreen/clang-22`) | auto-repackages `-mavericks.(N+1)`, and the pkgs then require that libcxx22 or later |
+| mavericks-clang-22 cross toolchain (compiles the 10.9-hosted toolchain and compiler-rt's builtins, and its `llvm-libtool-darwin`, `llvm-ar`, `llvm-ranlib` and `llvm-lipo` make their archives, and its `FileCheck` checks the upstream tests' output in the gate; on OS X 10.9, `self-host.sh` uses the native package of the same release, and vm-test installs it before the gate is built) | `CLANG22_VERSION` in `pins.env`, and `components/clang22/version` (the same release, for shipyard's `fetch_clang22.sh` on Linux; `tests/pins-test.sh` holds them equal) | ✅ `github-releases` on `Mavergreen/clang-22`, `-mavericks.N` versioning; one branch moves both files | auto-repackages `-mavericks.(N+1)` |
+| libcxx22, the family's shared libc++ (the stdlib's C++ compiles against the pinned clang22's libc++ headers and links libcxx22's `libc++.1.dylib`, by `@rpath`; the runtime and native toolchain pkgs require it at install) | `CLANG22_VERSION` in `pins.env`: one clang-22 release publishes clang22, clang22-cross and libcxx22 under one version | ✅ with the clang22 pin (`github-releases` on `Mavergreen/clang-22`) | auto-repackages `-mavericks.(N+1)`, and the pkgs then require that libcxx22 or later |
 | Recaulk, the family's back-fills of post-10.9 OS APIs (libswiftCore links Recaulk's definitions of the APIs `build.sh`'s `RECAULK_RUNTIME_SYMBOLS` names, and only those, statically, and libswiftDarwin, libswift_Concurrency and libswiftDispatch their own subsets: below; every overlay but AppKit, the test support and every program the toolchains' `swiftc` compiles read the 10.9 SDK through one SDK view, which Recaulk's `recaulk-materialize` makes from its `share/sdk-metadata/profiles.json` profile `swift-foundation`, and the AppKit overlay through the view of its profile `swift-appkit`, which names every recipe `swift-foundation` does, so it shows each of that view's headers byte for byte, and no other header outside AppKit's (`lib.sh`'s `sdk_view_layered`): `build.sh` runs the pinned Recaulk's tool for both, and both toolchains ship that binary, its `recipes.json` and `profiles.json`, the stamp it prints for each profile and `modules.txt`, which overlay was compiled against which, under `lib/swift/sdk-view`, where `swiftc` makes the view once per user, SDK and stamp) | `RECAULK_VERSION` in `pins.env` | ✅ `github-releases` on `Mavergreen/recaulk`, `YYYYMMDD.N` versioning | auto-repackages `-mavericks.(N+1)`; nothing is required at install, since the link is static |
-| LLVM and compiler source patches (`patches/llvm/`, `patches/compiler/`: compiler `0003` maps the compiler's runtime table, and the stdlib's own declarations, to OS X 10.9 for targets below 10.14.4, below; `0004` stops an optimized escaping-closure check from passing the length of the source's path, which no prefix map reaches, so libswift_Concurrency is the same bytes from any build root; `0005` makes a `#isolation` default argument the caller's isolation, evaluated at each call as upstream's macro is, where the compiler, built without swift-syntax, had evaluated it in the callee as nil, and with it the stdlib's own `#isolation` defaults, `withTaskGroup`'s among them; `0006` gives an imported property its header's Objective-C type wherever its Swift type cannot be lowered back to one, as an imported method's encoding already is, where the compiler had crashed emitting the ObjC record of an imported protocol a 10.9 program names, NSObject's under the SDK view in Swift 6 mode without Foundation) | this repo | n/a | auto-repackages `-mavericks.(N+1)`: they change what ships |
+| LLVM and compiler source patches (`patches/llvm/`, `patches/compiler/`: llvm `0006` keeps a host's `uname` release out of a macOS default target's version on a non-Apple host, so the Linux-hosted compiler's clang defaults to `x86_64-apple-macosx10.9`, and changes nothing built on an Apple host; llvm `0007`, every host's, sorts a coroutine frame's allocas stably, so no host's C++ library decides the frame's layout; compiler `0006`, the Linux-hosted compiler's alone, guards the libstdcxx modulemap copies' `add_dependencies` on a stdlib target that a build without the stdlib has not; compiler `0003` maps the compiler's runtime table, and the stdlib's own declarations, to OS X 10.9 for targets below 10.14.4, below; `0004` stops an optimized escaping-closure check from passing the length of the source's path, which no prefix map reaches, so libswift_Concurrency is the same bytes from any build root; `0005` makes a `#isolation` default argument the caller's isolation, evaluated at each call as upstream's macro is, where the compiler, built without swift-syntax, had evaluated it in the callee as nil, and with it the stdlib's own `#isolation` defaults, `withTaskGroup`'s among them; `0007` gives an imported property its header's Objective-C type wherever its Swift type cannot be lowered back to one, as an imported method's encoding already is, where the compiler had crashed emitting the ObjC record of an imported protocol a 10.9 program names, NSObject's under the SDK view in Swift 6 mode without Foundation) | this repo | n/a | auto-repackages `-mavericks.(N+1)`: they change what ships |
 | swift.org toolchain `.pkg` (CI's one seed: it compiles the cross toolchain's Swift half, and a first stdlib that only makes that toolchain runnable; everything the release ships is compiled by this repo's own compilers, below) | `TOOLCHAIN_URL`, derived from `SWIFT_VERSION` | ✅ moves with the Swift pin | verified by **signer identity**, not a hash (below) |
+| swift.org Linux toolchain `.tar.gz` (the seed whose clang and swiftc build the Linux-hosted compiler, `build-toolchain.sh --host linux`; its `libswiftCore.so`, which that compiler's `swift-frontend` loads, is copied into the prefix it stages, which ships in no pkg) | `LINUX_SEED_URL`, derived from `SWIFT_VERSION`, and `LINUX_SEED_SHA256` in `pins.env`, fetched by `fetch-linux-seed.sh` | ✅ the URL moves with the Swift pin; the pins bot writes the SHA-256 on the bump's branch, only for a tarball signed by the pinned key, and a stale one fails closed | verified by **SHA-256, then a GPG signature** whose primary key must be `LINUX_SEED_KEY_FPR`, swift.org's 6.x release signing key (`all-keys.asc` is fetched fresh, never pinned) |
 | Runtime source patches (`patches/runtime/`; `0012` to `0016` are libswift_Concurrency's: its deployment floor follows the stdlib's 10.9, not upstream's 10.15; `0013` the link-flags hook for its Recaulk subset; `0014` maps QoS classes to the priorities 10.9's libdispatch knows; `0015` guards the one tracing call that lacked its `ENSURE_LOGS`; `0016` expresses a continuous-clock deadline as an uptime one, which 10.9's libdispatch fires) | this repo | n/a | auto-repackages `-mavericks.(N+1)`: they change what ships |
 | swift-6.2 Darwin overlay source (`stdlib/public/Platform`) | `SWIFT62_SHA` + `SWIFT62_TARBALL_SHA256` in `pins.env`, fetched by `fetch_source` into `swift-6.2` | ❌ untrackable: frozen, since upstream removed the files in 6.3 and Mavergreen owns them; no `renovate:` marker, and no updater (Renovate, the pins bot, `pin-source-tarballs.sh`) names the pin | n/a: moves only by a deliberate edit |
 | swift-5.4 ObjectiveC, Dispatch, CoreFoundation, CoreGraphics and Foundation overlay sources (`stdlib/public/Darwin/ObjectiveC`, `stdlib/public/Darwin/Dispatch` and its shims header, `stdlib/public/SwiftShims/DispatchOverlayShims.h`; `stdlib/public/Darwin/CoreFoundation`, `CoreGraphics` and `Foundation`, with their shims headers and the `utils/gyb` that generates `CGFloat.swift` and `NSValue.swift`) | `SWIFT54_SHA` + `SWIFT54_TARBALL_SHA256` in `pins.env`, fetched by `fetch_source` into `swift-5.4` | ❌ untrackable: frozen, since upstream removed the files in 5.5 and Mavergreen owns them; as for swift-6.2 | n/a: moves only by a deliberate edit |
@@ -45,11 +46,29 @@ C++ exception runtime: two copies crash when one catches what the other threw, w
 defines a C++ ABI symbol of its own. libobjc on 10.9 itself links the OS's libc++, so a Swift process
 loads both libc++ dylibs; they coexist under different install names, and share the one libc++abi.
 
-The runtime pkg and the native toolchain pkg (whose stdlib dylibs are the runtime's bytes, loaded on 10.9)
+From 22.1.8-mavericks.28 libcxx22's `libc++.1.dylib` is named `@rpath/libc++.1.dylib` (it loads its
+`libc++abi.1.dylib` by `@loader_path`, which ld64.lld follows beside the fetched file, so the link needs no
+second `-syslibroot`). 10.9's dyld loads the first image of that name for every request spelled `@rpath/`,
+whatever file a later rpath would reach, so a process keeps one libc++ while some consumers still name the
+old absolute path, as long as each `@rpath` reaches the installed file. So libswiftCore,
+libswiftSwiftOnoneSupport and libswift_Concurrency (and the libswiftCompatibilitySpan.dylib link to Core)
+link `@rpath/libc++.1.dylib` and carry exactly one LC_RPATH, the installed `/usr/local/mavergreen/libcxx22/lib`
+reached from their own install location: `@loader_path/../../../../mavergreen/libcxx22/lib` from the runtime
+pkg's `lib/swift`, `@loader_path/../../../../../mavergreen/libcxx22/lib` from the toolchains' `lib/swift/macosx`,
+one directory deeper. `build.sh` links the first and refuses any shipped dylib that names libcxx22 by an
+absolute path; `scripts/stage-toolchain.sh` rewrites it to the second in place (both paths fill a 64-byte
+load command, so nothing else moves, and the bytes are what cctools' `install_name_tool -rpath` writes:
+10.9 has none without the Command Line Tools). The toolchains' three dylibs are therefore not the runtime
+pkg's bytes, in that one field; the native and cross toolchains' are still each other's, and `self-host.sh`
+links the installed libcxx22 beside each stage it runs, outside the prefix it compares. No pkg bundles a
+copy of libcxx22 yet: a bundled copy beside a consumer that still names the absolute path would load a
+second libc++.
+
+The runtime pkg and the native toolchain pkg (whose stdlib dylibs are the runtime's, loaded on 10.9)
 require libcxx22 at the pin or later (`--requires "libcxx22>=$CLANG22_VERSION"`: shipyard's generated
 preinstall refuses a missing or older one before installing anything); the cross toolchain only links against its copies, on a modern Mac, and requires nothing. The
-install name `/usr/local/mavergreen/libcxx22/lib/libc++.1.dylib` lasts until the family's flag day, when
-libcxx22 becomes the unlined `libcxx` under `/opt` and this runtime, moving there too, relinks.
+path `/usr/local/mavergreen/libcxx22/lib` lasts until the family's flag day, when libcxx22 becomes the
+unlined `libcxx` under `/opt` and this runtime, moving there too, takes the rpath that reaches it.
 
 ## Recaulk: the OS APIs 10.9 lacks, one owner
 
@@ -379,8 +398,8 @@ repository's ref advertisement (`<repo>/info/refs`, what `git ls-remote` reads).
 but cannot compute a hash, so a bot writes them on the Swift bump's own branch
 (`.github/workflows/pins-bot.yml`, on pushes to `renovate/**`). Its first job, with read access only,
 runs `scripts/pin-source-tarballs.sh`: it fetches each tarball and, with git, the commit itself, and
-computes the SHA-256 only for a tarball that holds exactly the commit's tree; upstream's bytes never sit
-beside a token that can write. Its second job, which reads no upstream byte, writes those three values
+computes the SHA-256 only for a tarball that holds exactly the commit's tree (and, for the Linux seed, one signed by the pinned key: `LINUX_SEED_SHA256`); upstream's bytes never sit
+beside a token that can write. Its second job, which reads no upstream byte, writes those four values
 into `pins.env` (`scripts/pins-bot.sh`), commits them as `mavergreen-pins-bot[bot]` and pushes with a
 token of the Mavergreen pins-bot GitHub App (`contents: write` on this repository alone; org variable
 `PINS_BOT_CLIENT_ID`, org secret `PINS_BOT_PRIVATE_KEY`). A push made with `GITHUB_TOKEN` would start no
@@ -397,10 +416,21 @@ scripts/pin-source-tarballs.sh` on the branch does by hand what it does, and `--
 generated archives have been byte-stable (10.9's curl and a modern Mac's fetched the same SHA-256s); if
 GitHub ever regenerates them, the fetch fails rather than build other bytes.
 
+## Versioning
+
+- port
+
+One tag, `<upstream>-mavericks.N`, names all three pkgs, so one entry covers the repo. `UPSTREAM_VERSION`
+is not committed: shipyard's `release-version.sh` makes it with `scripts/derive-upstream-version.sh`
+from `SWIFT_VERSION` in `pins.env`. `release.yml` derives the version once, with that script and
+`--product swift-runtime`, and its `version-check` job checks it, and a publishing run's notes under
+`release-notes/swift-runtime/<tag>/`, before any macOS runner starts. A push to main runs in mode `auto`; a
+`local_release=true` dispatch runs in mode `local`, which is the only way to cut `-mavericks.(N+1)`.
+
 ## How a bump reaches a release
 
-- **`SWIFT_VERSION` moved** → a new upstream. `version.sh` reports `RELEASE=yes` because that upstream
-  has no tag yet, so the push to main auto-cuts `-mavericks.1`.
+- **`SWIFT_VERSION` moved** → a new upstream. `release-version.sh` derives `-mavericks.1`, a tag that
+  does not exist yet, so the push to main auto-cuts it.
 - **a Swift bump's tarball SHA-256s** move with it, in the same push: still a new upstream.
 - **any other pin in `pins.env`, or anything under `patches/`, moved** → an ingredient bump.
   `repackage-on-ingredient-bump.yml` dispatches `release.yml` with `local_release=true`, which cuts
@@ -408,6 +438,11 @@ GitHub ever regenerates them, the fetch fails rather than build other bytes.
 
 The caller declares `own-upstream-paths: pins.env:SWIFT_VERSION` — a *key*, not a path, because both
 kinds of pin live in one file. Without it a Swift bump would publish twice.
+
+A run that publishes, either way, builds cold: `build-cross` and `build` restore no ccache, compile without
+it and save none, and their `ccache statistics` step says so. Only a run that does not publish (a pull
+request's, a push whose release already exists, a dispatch without `local_release`) compiles through ccache,
+for quicker feedback.
 
 ## Every Swift bump merges on green, the real-10.9 gate included
 
@@ -417,48 +452,63 @@ run the real-10.9 gate. It does: `vm-test`, a required check, installs each run'
 (`Mavergreen/mavericks-vm`) and gates them there, so a bump whose patches apply and whose gate passes
 merges like any other, as the family's default has it.
 
-The gate is sized, so that upstream's tests can grow. `run-selftest.sh --gate` runs our own binaries
-500x plus 10x under Guard Malloc (36 of them) and upstream's, each included test at -O and -Onone and once per
-variant (`SELFTEST_UPSTREAM_RUNS`, default 20, plus 1 under Guard Malloc), after a `--loads` run. The lists
-include 7 Darwin, 4 ObjectiveC and 73 Concurrency tests (most of those built twice: lit runs them again in
-Swift 5 mode with NonisolatedNonsendingByDefault), 149 builds, 298 upstream binaries, 334 with ours. 49 of those
-tests have their output checked with FileCheck, 184 of the binaries.
+The gate is sized, so that upstream's tests can grow. `run-selftest.sh --gate` runs our own binaries 500x plus 10x
+under Guard Malloc (40 of them) and upstream's, each included test at -O and -Onone and once per variant
+(`SELFTEST_UPSTREAM_RUNS`, default 20, plus 1 under Guard Malloc), after a `--loads` run. The lists include 8
+Darwin, 31 ObjectiveC and 75 Concurrency tests (most of the Concurrency tests built twice: lit runs them again in
+Swift 5 mode with NonisolatedNonsendingByDefault; two ObjectiveC tests lit builds twice too), 182 builds, 364
+upstream binaries, 404 with ours. 55 of those tests have their output checked with FileCheck, 198 of the binaries.
 
-Measured on the real box (ultimate-hat, 12 cores, shared: load 3 to 5.5): the whole `--gate`, 274 binaries,
-took 70 min 41 s and passed; 280 binaries, 65 min 1 s; 310, with the Dispatch tests, 79 min 32 s (load 2 to 3;
-the bundle's 310 compiles there took 3 min 39 s); 334, with the six tests that use dispatchPrecondition, 128 min
-35 s (load 13 to 25 for its first hour, another session's build, then 2 to 5; the 334 compiles took 8 min 32 s).
-Of that, our dispatch_overlay_test's four binaries took 42 min: a run took 0.8 s, nearly all of it asleep (0.26 s
-at 310). Its sleeps and its waits that must time out were then cut to a few ms, as on a correct path no check of
-theirs can fail however long they last, and its child is polled every 2 ms: a run takes 0.31 s (its four
-binaries' 500x + 10x Guard Malloc, 10 min 32 s). Upstream's runs have their own limit,
-`SELFTEST_UPSTREAM_TIMEOUT`, 180 s. Every binary's slowest single run on the box: clock's Guard Malloc runs take
-40 to 45 s (its unguarded runs 1.3 to 1.8 s), and cancellation_handler_concurrent's -Onone Guard Malloc run takes
-65 s (100,000 tasks; 16 s at -O). async_task_cancellation_while_running takes 13.1 s a run, asleep, and
-async_task_executor_default_actor_funcs 6.0 s, asleep. Everything else is under 5 s, ours included. So 180 s
-is three to four times the box's worst. A hang still fails, three
-minutes later.
+Measured on the real box (ultimate-hat, 12 cores, shared: load 3 to 5.5): the whole `--gate`, 274 binaries, took
+70 min 41 s and passed; 280 binaries, 65 min 1 s; 310, with the Dispatch tests, 79 min 32 s (load 2 to 3; the
+bundle's 310 compiles there took 3 min 39 s); 334, with the six tests that use dispatchPrecondition, 128 min 35 s
+(load 13 to 25 for its first hour, another session's build, then 2 to 5; the 334 compiles took 8 min 32 s). Of
+that, our dispatch_overlay_test's four binaries took 42 min: a run took 0.8 s, nearly all of it asleep (0.26 s at
+310). Its sleeps and its waits that must time out were then cut to a few ms, as on a correct path no check of
+theirs can fail however long they last, and its child is polled every 2 ms: a run takes 0.31 s (its four binaries'
+500x + 10x Guard Malloc, 10 min 32 s). 404, with the Foundation overlay (30 more upstream tests, 27 of them
+ObjectiveC's, and our foundation_overlay_test's four binaries), 105 min 52 s (load about 4; the 404 compiles took
+6 min 27 s). Upstream's runs have their own limit, `SELFTEST_UPSTREAM_TIMEOUT`, 180 s. Every binary's slowest
+single run on the box: clock's Guard Malloc runs take 40 to 45 s (its unguarded runs 1.3 to 1.8 s), and
+cancellation_handler_concurrent's -Onone Guard Malloc run takes 65 s (100,000 tasks; 16 s at -O).
+async_task_cancellation_while_running takes 13.1 s a run, asleep, and async_task_executor_default_actor_funcs 6.0
+s, asleep. UnicodeUTFEncoders' Guard Malloc runs take 24 to 25 s (its unguarded runs 2.1 s). Everything else is
+under 5 s, ours included. So 180 s is three to four times the box's worst. A hang still fails, three minutes
+later.
+
+One test pair is too much for the VM under Guard Malloc. cancellation_handler_concurrent's Guard Malloc runs cost
+about 100 CPU-seconds at -O and 540 at -Onone, mostly in the kernel. The CI guest has 2 vCPUs, so the -Onone run
+outlasts the 180 s limit, or the guest stops answering ssh. vm-test and vm-test-prebuilt therefore give that pair its 20 plain runs and no
+Guard Malloc run (`SELFTEST_NO_GMALLOC`), declared below as `on-target:cancellation-gmalloc`. Its Guard Malloc runs
+are taken on real 10.9 instead.
 
 The VM estimate has to tell sleeping from computing, because a VM is no faster at sleeping. Seven suites are
 sleep-bound: basic_future (4 binaries x 21 runs x 4.4 s, about 370 s), clock's unguarded runs (4 x 20 x 1.55 s,
 about 125 s), async_task_cancellation_while_running (4 x 21 x 13.1 s, about 1100 s), async_task_sleep (4 x 21 x
 1.55 s, about 130 s), async_task_sleep_cancel and sleep_executor (4 x 21 x 0.79 s and 0.43 s, about 100 s),
 async_task_executor_default_actor_funcs (4 x 21 x 6.0 s, about 505 s), and our dispatch_overlay_test (4 x 510 x
-0.31 s, about 630 s), so about 2960 s. The rest is CPU-bound: 465 s of the original upstream tests', about 185 s
-of ours and 1722 s of the 44 FileCheck tests' (their 134 s a run, less 52 s of that sleeping, x 21: the 49
-FileCheck tests less the 5 the Dispatch tests brought, of which async_task_sleep and async_task_sleep_cancel are
-counted among the sleep-bound suites above and custom_executors_globalActor, mainactor and
-async_task_executor_unstructured_task_ownership run in next to no time, as do the other new executor tests),
-about 2370 s. At Release 1's VM-to-box CPU ratio of 0.42 (run 40272925587), that rest takes about 995 s. The VM
-gate is then about 2960 + 995 = 3955 s, 66 min. Compiling in the VM costs more: 334 binaries at a pessimistic
-15 s each is 84 min. Install and smoke are allowed 18 min, a pessimistic allowance (the old estimate's hour less
-its compiles and gate; the whole old vm-test measured about 31 min). Install, compiles, gate and smoke total
-about 168 min at the worst, so `vm-test`'s `timeout-minutes` is 335, about twice that, under GitHub's 360.
-20 runs stay: 20 plus 1 under Guard Malloc is a short, deterministic-test budget.
+0.31 s, about 630 s), so about 2960 s. The rest is CPU-bound: 465 s of the original upstream tests', about 320 s
+of ours (foundation_overlay_test's four binaries 134 s of it), 230 s of the 66 binaries the Foundation overlay
+brought (UnicodeUTFEncoders' four 132 s of it; one run of each, plain and under Guard Malloc, timed on the box)
+and 1722 s of the 44 FileCheck tests' (their 134 s a run, less 52 s of that sleeping, x 21: the 55 FileCheck tests
+less the six new ones, actor_detach, task_immediate_mainactor_isolation, EmptyCollectionSingletonRealization,
+NSObject, Nil and objc-array-slice, counted among the 66 binaries above, and less the 5 the Dispatch tests
+brought, of which async_task_sleep and async_task_sleep_cancel are counted among the sleep-bound suites above and
+custom_executors_globalActor, mainactor and async_task_executor_unstructured_task_ownership run in next to no
+time, as do the other new executor tests), about 2735 s. At Release 1's VM-to-box CPU ratio of 0.42 (run
+40272925587), that rest would take about 1150 s, and the VM gate about 2960 + 1150 = 4110 s, 69 min. The VM
+measured more: in run 46149316821 its `--loads` and `--gate` took 95 min (3 min 57 s and 91 min 12 s). From the
+`--gate`'s 91 min, (5472 - 2960) / 2735, this gate's CPU-bound part ran there at about 0.92 of the box's time, not
+0.42, and the budget takes the measured 95 min. Compiling in the VM is allowed a pessimistic 15 s a binary, 101
+min for 404 (that run's took about 4 min). Install and smoke are allowed 18 min, a pessimistic allowance (the old
+estimate's hour less its compiles and gate; that run's took about 6 min). Install, compiles, gate and smoke total
+about 214 min at the worst; the whole vm-test took 106 min in that run, and vm-test-prebuilt, which compiles
+nothing, 96. `vm-test`'s `timeout-minutes` is 355, the most under GitHub's 360: 1.7 times that worst case, where
+it used to be twice. 20 runs stay: 20 plus 1 under Guard Malloc is a short, deterministic-test budget.
 
-The 335 minutes can grow only to 355, the most under GitHub's 360, so once tests add more than about 10 min of
-worst case, the gate must first be made shorter by what they add: each added binary is 15 s of compiles plus its
-run time x 21 (x 510 for one of ours).
+The 355 minutes cannot grow, so before tests add to the worst case, the gate must first be made shorter by what
+they add: each added binary is 15 s of compiles plus its run time x 21 (x 510 for one of ours). Re-deriving the
+compile allowance from measured guest compiles would give the most room back.
 
 Owed: upstream tests the gate excludes because 10.9 or this release lacks something, each owed
 until its blocker goes (the reasons are in `tests/upstream/*.list`):
@@ -513,22 +563,26 @@ believing a release is good; it is not the bar for publishing one.
 guard (`scripts/guard.sh`) reads the `sdk-pin` entries too. These departures are deliberate, and
 each is scoped to the artifact it concerns: the first ten to the stdlib dylibs (libswiftCore,
 libswiftSwiftOnoneSupport and libswift_Concurrency: the runtime pkg's, with the libswiftCompatibilitySpan.dylib link to
-Core, and the same bytes in both toolchain pkgs), the next to the cross toolchain pkg's install floor, the
-next to vm-test's upgrade from the newest release, the next ones to the swift.org mirror attached to
+Core, and the same bytes but for one rpath in both toolchain pkgs), the next to the cross toolchain pkg's install floor, the
+next to vm-test's upgrade from the newest release, the next to the one test the VM gates without Guard Malloc, the next ones to the swift.org mirror attached to
 `-mavericks.1` releases, and the last to the release notes' build-ingredients list, where our own patches have no upstream to link.
 
 - sdk-pin:*/swift-runtime/lib/swift/libswiftCore.dylib: the Swift runtime cannot be built against the 10.9 SDK, which has no libc++ headers at all (only libstdc++ 4.2.1) while Swift 6.4 requires C++17, and which lacks declarations of post-10.9 APIs the runtime calls behind availability checks. Its build uses a modern SDK, pinned: MacOSX11.3.sdk, shipyard's arm64 pin (`fetch_sdk.sh --arch arm64`), the same in CI and on 10.9, so a runtime built on 10.9 is byte-identical to CI's. These two record sdk 11.3 (the Darwin, ObjectiveC and Dispatch overlays beside them compile against the 10.9 SDK, record sdk 10.9, and take no exemption); their libc++ is libcxx22's, not the SDK's ("One C++ runtime", above). minos stays 10.9, and the real-10.9 gate is its acceptance. Revisit if the gate gains per-product pins.
 - sdk-pin:*/swift-runtime/lib/swift/libswiftSwiftOnoneSupport.dylib: the same stdlib build and the same reason as libswiftCore.dylib's, above.
 - sdk-pin:*/swift-runtime/lib/swift/libswift_Concurrency.dylib: the same stdlib build and the same reason as libswiftCore.dylib's, above: Concurrency's runtime is C++17 as Core's is, and records sdk 11.3 and minos 10.9 (runtime patch 0012 lowers the 10.15 its build forced).
 - sdk-pin:*/swift-runtime/lib/swift/libswiftCompatibilitySpan.dylib: a link to libswiftCore.dylib in the same directory (scripts/stage-runtime.sh; "The compiler's runtime table", above), so it is libswiftCore's bytes, and the compat guard, given the runtime's lib/swift/*.dylib, follows it and reads Core's sdk 11.3: libswiftCore.dylib's reason, above, verbatim. The toolchains ship no such link (a program's link reaches the name through Core's $ld$previous, not a file).
-- sdk-pin:*/swift-toolchain/lib/swift/macosx/libswiftCore.dylib: the toolchain's stdlib dylibs are the runtime's own bytes, staged from the one stdlib build (scripts/stage-toolchain.sh), so the runtime's reason above applies verbatim. The compiler, lld and clang beside them record the pinned 10.9 SDK and take no exemption.
+- sdk-pin:*/swift-toolchain/lib/swift/macosx/libswiftCore.dylib: the toolchain's stdlib dylibs are the runtime's own bytes but for the one rpath that reaches libcxx22 ("One C++ runtime", above), staged from the one stdlib build (scripts/stage-toolchain.sh), so the runtime's reason above applies verbatim. The compiler, lld and clang beside them record the pinned 10.9 SDK and take no exemption.
 - sdk-pin:*/swift-toolchain/lib/swift/macosx/libswiftSwiftOnoneSupport.dylib: the same stdlib build and the same reason as libswiftCore.dylib's, above.
-- sdk-pin:*/swift-toolchain/lib/swift/macosx/libswift_Concurrency.dylib: the runtime's own bytes too, from the same stdlib build, and the same reason as libswiftCore.dylib's, above; the toolchain ships it so a program's link finds it, as it ships Core's.
-- sdk-pin:*/swift-toolchain-cross/lib/swift/macosx/libswiftCore.dylib: the cross toolchain's stdlib dylibs are the runtime's own bytes too: CI's build-cross job builds the one stdlib, with that cross toolchain, and stages it into all three pkgs, and collect refuses a release whose two toolchains' stdlib and builtins trees differ in a byte, so the runtime's reason above applies verbatim. The compiler, lld and clang beside them are arm64 and record the family's arm64 pin (minOS 11.0, SDK 11.3) and take no exemption.
+- sdk-pin:*/swift-toolchain/lib/swift/macosx/libswift_Concurrency.dylib: the runtime's own bytes too but for that rpath, from the same stdlib build, and the same reason as libswiftCore.dylib's, above; the toolchain ships it so a program's link finds it, as it ships Core's.
+- sdk-pin:*/swift-toolchain-cross/lib/swift/macosx/libswiftCore.dylib: the cross toolchain's stdlib dylibs are the runtime's own bytes too but for that rpath: CI's build-cross job builds the one stdlib, with that cross toolchain, and stages it into all three pkgs, and collect refuses a release whose two toolchains' stdlib and builtins trees differ in a byte, so the runtime's reason above applies verbatim. The compiler, lld and clang beside them are arm64 and record the family's arm64 pin (minOS 11.0, SDK 11.3) and take no exemption.
 - sdk-pin:*/swift-toolchain-cross/lib/swift/macosx/libswiftSwiftOnoneSupport.dylib: the same stdlib build and the same reason as libswiftCore.dylib's, above.
 - sdk-pin:*/swift-toolchain-cross/lib/swift/macosx/libswift_Concurrency.dylib: the runtime's own bytes too, staged from the one stdlib build into all three pkgs and compared byte for byte by collect, as libswiftCore.dylib's are; the same reason as its, above.
 - floor:swift-toolchain-cross-*.pkg: the cross toolchain runs on an Apple-silicon Mac with macOS 11 or later and only targets 10.9, so its archive's install floor is 11.0 (arm64), not 10.9.5; clang22-cross and rust-cross declare the same.
-- unpinned:.github/workflows/release.yml: vm-test installs the newest published release's runtime and native toolchain pkgs (`gh release view`, then SHA256SUMS-verified), and this run's over them, because that is the upgrade a user makes: from whatever they have, which is the latest release. A pin would test an upgrade from a version nobody upgrades from once the next one ships. Reconsider if the family keeps more than one supported line at once, when each line's latest is the one to upgrade from. Longboat, which mavericks-clang-22's pkg needs (the gate's FileCheck and the native smoke), comes the same way (`gh release view`, then SHA256SUMS-verified), because clang22's pkg sends a user to Longboat's latest release.
+- unpinned:.github/actions/vm-test/action.yml: bundle_mode compile (release.yml's vm-test) installs the newest published release's runtime and native toolchain pkgs (`gh release view`, then SHA256SUMS-verified), and this run's over them, because that is the upgrade a user makes: from whatever they have, which is the latest release. A pin would test an upgrade from a version nobody upgrades from once the next one ships. Reconsider if the family keeps more than one supported line at once, when each line's latest is the one to upgrade from. Longboat, which mavericks-clang-22's pkg needs (the gate's FileCheck and the native smoke), comes the same way (`gh release view`, then SHA256SUMS-verified), because clang22's pkg sends a user to Longboat's latest release.
+- on-target:cancellation-gmalloc: vm-test and vm-test-prebuilt run upstream's cancellation_handler_concurrent (-O and -Onone) 20 times each but not under Guard Malloc. In the 2-vCPU guest that run outlasts its 180 s limit or takes the guest's ssh down ("Every Swift bump merges on green", above). On real 10.9 (12 CPUs) it passes in 18 s and 63 s. Exit: drop the skip when the guest gets more vCPUs or gets faster, or if a Guard Malloc bug turns up in task cancellation.
+- macos-runner:release.yml:build-cross: builds the cross toolchain, which runs on an Apple-silicon Mac, natively on this arm64 runner (its smoke runs there too), and the stdlib and runtime every pkg ships with it; release.yml's linux-runtime job builds the same runtime on Linux, and its equivalence job compares the two; exit: LLVM and the Swift compiler cross-build as darwin binaries on Linux.
+- macos-runner:release.yml:build: builds the native toolchain, a 10.9 x86_64 program, with build-cross's cross toolchain, which runs only on macOS; exit: LLVM and the Swift compiler cross-build as darwin binaries on Linux.
+- macos-runner:release.yml:collect: checks that the two toolchain pkgs carry one stdlib, signs the three pkgs, renders their appcasts and runs artifact conformance over them; the toolchain pkgs are pkgbuild's and their updaters Apple's clang's (package-toolchain.sh and build's and build-cross's toolchain updater steps), so the conformance that reads them runs on the macOS that made them; exit: the toolchain updaters build with clang22 and the toolchain pkgs through build_component_pkg.sh.
 - version:upstream-swift-*.pkg: mirrored verbatim from swift.org, so its version is upstream's own
   (`6.4.20260913101` for 6.4.0). Rewriting it would break the correspondence with download.swift.org
   that the mirror exists to keep checkable.

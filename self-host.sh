@@ -22,7 +22,7 @@
 #   4. --compare <prefix>: stage 2's toolchain and <prefix> are the same files. With the installed
 #      release as both seed and <prefix>, and this checkout at that release's tag, that verifies the
 #      release: what it ships is what its source builds, on this Mac.
-# Before anything runs it refuses cross mode, an installed mavericks-clang-22 whose pkg receipt is not
+# Before anything runs it refuses modern mode and any unknown mode, an installed mavericks-clang-22 whose pkg receipt is not
 # pins.env's CLANG22_VERSION (a CLANG22_PREFIX set by hand skips that check, warning), an empty or
 # toolchain-less --compare, and a seed that is no Swift toolchain this Mac can build with (its frontend
 # must run here, its swiftc be executable, its lib/swift a staged toolchain's stdlib). Every stage gets
@@ -46,7 +46,8 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/lib.sh"    # -> $SWIFT_BUILD, host_swiftc_stamp, toolchain_cmp
 . "$HERE/msc.sh"    # -> $SHIPYARD (mavericks_mode.sh)
 MODE="${MAVERICKS_MODE:-$(sh "$SHIPYARD/mavericks_mode.sh")}"
-[ "$MODE" = native ] || { echo "FAIL: self-host.sh rebuilds the toolchain that runs on OS X 10.9, on 10.9 (mode is '$MODE'); a modern Mac builds it with build-toolchain.sh, as CI does" >&2; exit 2; }
+case "$MODE" in mavericks|modern) ;; *) echo "FAIL: mode '$MODE' is neither mavericks nor modern" >&2; exit 2 ;; esac
+[ "$MODE" = mavericks ] || { echo "FAIL: self-host.sh rebuilds the toolchain that runs on OS X 10.9, on 10.9 (mode is '$MODE'); a modern Mac builds it with build-toolchain.sh, as CI does" >&2; exit 2; }
 # The installed clang22 compiles the C++ half and the builtins, so another release of it builds other
 # bytes, which only --compare would show, hours later: its pkg receipt must be pins.env's release. A
 # CLANG22_PREFIX set by hand names a clang22 no receipt vouches for; that runs, warned.
@@ -75,6 +76,11 @@ W="${SWIFT_WORK:-$SWIFT_BUILD/work}"
 O="$SWIFT_BUILD/self-host"; mkdir -p "$O"; : > "$O/times"
 P=usr/local/mavergreen/swift-toolchain
 B="$W/builtins-x86/lib/darwin/libclang_rt.osx.a"
+# spec: INGREDIENTS.md "One C++ runtime" -- a stage's stdlib dylibs load libcxx22's libc++ by @rpath, through
+#       an rpath that climbs to the stage's usr/local and names mavergreen/libcxx22/lib, which no stage has: so each
+#       stage that runs (a pre toolchain's frontend, a toolchain that builds the next stage, the runtime the
+#       gate tests) gets a link to the installed one there, beside the prefix toolchain_cmp compares.
+libcxx22_beside() { mkdir -p "$1/usr/local/mavergreen" && ln -s /usr/local/mavergreen/libcxx22 "$1/usr/local/mavergreen/libcxx22"; }
 timed() {  # timed <label> <command>... -- runs it, recording its wall seconds in $O/times; a failure stops here
   _tl="$1"; shift
   echo "==> $_tl"
@@ -98,12 +104,15 @@ for N in 1 2 3; do
   # toolchain, which is compared and shipped, takes no such option.
   timed "stage $N: its compiler beside the previous stdlib" \
     sh "$HERE/scripts/stage-toolchain.sh" --overlays-optional --frontend "$W/swift-x86" --stdlib "$prev/lib/swift" --builtins "$B" "$D/pre"
+  libcxx22_beside "$D/pre"
   # No pkg installed a stage, so its release is declared: this checkout's Swift.
   timed "stage $N: its stdlib and runtime (build.sh)" \
     env SWIFT_HOST_TOOLCHAIN="$D/pre/$P" SWIFT_HOST_TOOLCHAIN_VERSION="$SWIFT_VERSION-selfhost.s$N" \
     SWIFT_RUNTIME_OUT="$D/runtime" sh "$HERE/build.sh"
+  libcxx22_beside "$D/runtime"
   timed "stage $N: its toolchain" \
     sh "$HERE/scripts/stage-toolchain.sh" --frontend "$W/swift-x86" --stdlib "$W/stdlib-build/lib/swift" --builtins "$B" "$D/toolchain"
+  libcxx22_beside "$D/toolchain"
   rm -rf "$D/pre"
   prev="$D/toolchain/$P"
 done

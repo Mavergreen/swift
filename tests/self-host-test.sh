@@ -8,11 +8,12 @@
 #   compared, must hold them), build.sh with that pre
 #   toolchain under a declared release of this checkout's Swift, and the stage's toolchain staged from
 #   the stdlib it built; then it must pass only when stage 2 and stage 3 are the same files, and, with
-#   --compare, only when stage 2 is the named prefix too. It must refuse cross mode, a seed that is no
+#   --compare, only when stage 2 is the named prefix too. It must refuse modern mode and any unknown mode, a seed that is no
 #   Swift toolchain, or an installed clang22 whose receipt is not pins.env's CLANG22_VERSION (unless
 #   CLANG22_PREFIX is set by hand, which it warns about), before running anything; stop at the first
 #   step that fails, naming it; record every step's wall time; and print a gate that tests stage 2's
-#   runtime. Every script it runs is a fake that records its environment and arguments, pkgutil too.
+#   runtime. Each stage that runs (pre, toolchain, runtime) has a link to the installed libcxx22 beside its
+#   prefix. Every script it runs is a fake that records its environment and arguments, pkgutil too.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -66,6 +67,8 @@ F
 { echo '#!/bin/sh'; record build.sh; printf "W='%s'\n" "$W"
   cat <<'F'
 [ -z "${FAKE_FAIL_BUILD:-}" ] || exit 3
+[ "$(readlink "$SWIFT_HOST_TOOLCHAIN/../libcxx22")" = /usr/local/mavergreen/libcxx22 ] \
+  || { echo "fake build.sh: no link to the installed libcxx22 beside $SWIFT_HOST_TOOLCHAIN" >&2; exit 5; }
 mkdir -p "$W/stdlib-build/lib/swift/macosx" && echo stdlib > "$W/stdlib-build/lib/swift/macosx/stdlib"
 mkdir -p "$SWIFT_RUNTIME_OUT" && echo runtime > "$SWIFT_RUNTIME_OUT/runtime"
 F
@@ -100,7 +103,7 @@ F
 run() {  # run <name> [self-host.sh args] -- with the environment the fakes need, a fresh log
   _n="$1"; shift; rm -f "$T/log" "$T/pkgutil.log"; : > "$T/log"; _rc=0
   ( export PATH="$T/fakebin:$PATH" MAVERICKS_BUILD_ROOT="$T/root" SHIPYARD_SCRIPTS="$T/shipyard" \
-      MAVERICKS_MODE="${MODE:-native}" SWIFT_HOST_TOOLCHAIN="${SEED:-$T/seed}"
+      MAVERICKS_MODE="${MODE:-mavericks}" SWIFT_HOST_TOOLCHAIN="${SEED:-$T/seed}"
     unset SWIFT_WORK SWIFT_HOST_TOOLCHAIN_VERSION SWIFT_RUNTIME_OUT CLANG22_PREFIX
     if [ -n "${C22:-}" ]; then export CLANG22_PREFIX="$C22"; fi
     sh "$R/self-host.sh" "$@" ) > "$T/$_n.out" 2>&1 || _rc=$?
@@ -130,6 +133,12 @@ EOF
 diff "$T/want" "$T/seq.log" || fail "the sequence differs from the one wanted (above: < wanted, > run)"
 grep -qx 'FIXED POINT: stage 2 = stage 3' "$T/seq.out" || fail "no fixed point reported: $(cat "$T/seq.out")"
 for n in 1 2 3; do [ ! -e "$T/root/swift/self-host/s$n/pre" ] || fail "left stage $n's pre toolchain"; done
+# A stage's stdlib finds libc++ in its own usr/local/mavergreen/libcxx22/lib: the installed libcxx22, linked beside each
+# stage that runs (the pre toolchains, checked by the fake build.sh), outside the prefix that is compared.
+for n in 1 2 3; do for d in toolchain runtime; do
+  [ "$(readlink "$T/root/swift/self-host/s$n/$d/usr/local/mavergreen/libcxx22")" = /usr/local/mavergreen/libcxx22 ] \
+    || fail "stage $n's $d has no link to the installed libcxx22"
+done; done
 [ "$(wc -l < "$T/root/swift/self-host/times" | tr -d ' ')" = 14 ] || fail "times holds not 14 steps: $(cat "$T/root/swift/self-host/times")"
 awk -F '\t' '$1 !~ /^[0-9]+$/ { bad = 1 } END { exit bad }' "$T/root/swift/self-host/times" || fail "a time is not whole seconds: $(cat "$T/root/swift/self-host/times")"
 grep -q 'SWIFTC=.*/self-host/s2/toolchain/usr/local/mavergreen/swift-toolchain/bin/swiftc' "$T/seq.out" || fail "did not print the gate's command"
@@ -152,12 +161,14 @@ fake_prefix "$T/other" other-frontend stdlib
 if run other --compare "$T/other"; then fail "--compare passed a prefix with another frontend"; fi
 grep -q 'differ: bin/swift-frontend' "$T/other.out" || fail "other: $(cat "$T/other.out")"
 
-echo "-- refused before anything runs: cross mode, a seed that is no toolchain, a --compare that is none, bad usage"
+echo "-- refused before anything runs: modern mode, a seed that is no toolchain, a --compare that is none, bad usage"
 refused() {  # refused <name> <exit> <message> -- run <name> exited <exit>, said <message>, and ran nothing
   [ "$rc" -eq "$2" ] && grep -q -e "$3" "$T/$1.out" && [ ! -s "$T/$1.log" ] \
     || fail "$1: exit $rc (wanted $2), ran [$(head -1 "$T/$1.log")]: $(cat "$T/$1.out")"
 }
-rc=0; (MODE=cross run cross) || rc=$?; refused cross 2 "mode is 'cross'"
+rc=0; (MODE=modern run modern) || rc=$?; refused modern 2 "mode is 'modern'"
+rc=0; (MODE=sideways run sideways) || rc=$?; refused sideways 2 "mode 'sideways' is neither mavericks nor modern"
+for old in native cross; do rc=0; (MODE=$old run old$old) || rc=$?; refused old$old 2 "mode '$old' is neither mavericks nor modern"; done
 rc=0; (SEED="$T/nothing" run noseed) || rc=$?; refused noseed 1 "no Swift toolchain to seed from at $T/nothing"
 rc=0; run nocompare --compare "$T/nothing" || rc=$?; refused nocompare 1 "FAIL: --compare names no Swift toolchain: $T/nothing"
 # An empty --compare (a --compare "$UNSET") must not run unverified for hours and pass as if none were given.

@@ -19,6 +19,13 @@ T="$(mktemp -d "${TMPDIR:-/tmp}/selftest-gate.XXXXXX")"
 trap 'rm -rf "$T"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
+# fake-sample: stands in for /usr/bin/sample (a timed-out run would otherwise wait on the real one, and this must
+# not need it): logs "<pid> <secs>" to $FAKE_SAMPLE_LOG and prints a sample's shape, the section we excerpt in the middle.
+printf '%s\n' '#!/bin/sh' 'echo "$1 $2" >> "${FAKE_SAMPLE_LOG:-/dev/null}"' \
+  'printf "Sampling process %s\nCall graph:\n  call-graph-line\n\nSort by top of stack, same collapsed (when >= 5):\n  fake_top_frame  (in libfake.dylib)  100\n\nBinary Images:\n  binary-image-line\n" "$1"' > "$T/fake-sample"
+chmod +x "$T/fake-sample"
+export SELFTEST_SAMPLE="$T/fake-sample"
+
 printf 'int main(void){return 0;}\n' > "$T/ok.c"
 printf 'int main(void){return 1;}\n' > "$T/bad.c"
 printf '#include <stdlib.h>\nint main(void){char *p=malloc(16); volatile char c=p[16]; (void)c; free(p); return 0;}\n' > "$T/overrun.c"
@@ -31,8 +38,13 @@ cc -dynamiclib -o "$T/notgmalloc.dylib" "$T/notgm.c"
 printf 'int core_f(void){return 0;}\n' > "$T/core.c"; printf 'int darwin_f(void){return 0;}\n' > "$T/darwin.c"
 printf 'int support_f(void){return 0;}\n' > "$T/support.c"
 printf '#include <unistd.h>\nint main(void){sleep(5); return 0;}\n' > "$T/sleeper.c"
-mkdir -p "$T/prefix/lib/swift" "$T/stray" "$T/supportlib"
-cc -dynamiclib -install_name @rpath/libswiftCore.dylib -o "$T/prefix/lib/swift/libswiftCore.dylib" "$T/core.c"
+mkdir -p "$T/prefix/lib/swift" "$T/stray" "$T/supportlib" "$T/libcxx22/lib"
+# libcxx22 beside the prefix, as installed: Core links its @rpath libc++ through an rpath relative to itself.
+printf 'int cxx_f(void){return 0;}\n' > "$T/cxx.c"
+cc -dynamiclib -install_name @rpath/libc++.1.dylib -o "$T/libcxx22/lib/libc++.1.dylib" "$T/cxx.c"
+cc -dynamiclib -install_name @rpath/libc++.1.dylib -o "$T/stray/libc++.1.dylib" "$T/cxx.c"
+cc -dynamiclib -install_name @rpath/libswiftCore.dylib -o "$T/prefix/lib/swift/libswiftCore.dylib" "$T/core.c" \
+  "$T/libcxx22/lib/libc++.1.dylib" -Wl,-rpath,@loader_path/../../../libcxx22/lib
 cc -dynamiclib -install_name @rpath/libswiftDarwin.dylib -o "$T/prefix/lib/swift/libswiftDarwin.dylib" "$T/darwin.c"
 cc -dynamiclib -install_name @rpath/libswiftDarwin.dylib -o "$T/stray/libswiftDarwin.dylib" "$T/darwin.c"
 cc -dynamiclib -install_name @rpath/libswiftTestSupport.dylib -o "$T/supportlib/libswiftTestSupport.dylib" "$T/support.c"
@@ -81,17 +93,31 @@ sim() {
 HOST_SWIFT="$( { DYLD_PRINT_LIBRARIES=1 "$T/ok" 2>&1 >/dev/null; [ -z "${SELFTEST_GATE_TEST_FAKE_OS_SWIFT:-}" ] || echo "dyld[1]: <UUID> /usr/lib/swift/libswiftCore.dylib"; } | grep libswift || :)"
 SKIP_WHY="the host's dyld loads the OS Swift runtime into every process (macOS 26+); --loads is exercised on 10.9 by vm-test"
 CORE_LINE="dyld: loaded: $T/prefix/lib/swift/libswiftCore.dylib"   # 10.9's dyld's form
+CXX_LINE="dyld: loaded: $T/prefix/lib/swift/../../../libcxx22/lib/libc++.1.dylib"   # as Core's rpath spells it
 # loads_ok: Core from the prefix. loads_stray: Darwin from a stray dir (Core from the prefix).
 # support_ok / support_stray: Core from the prefix, a non-shipped libswift* from the bundle's lib/ or a stray dir.
-sim loads_ok "$CORE_LINE"
-sim loads_stray "$CORE_LINE" "dyld: loaded: $T/stray/libswiftDarwin.dylib"
-sim support_ok "$CORE_LINE" "dyld: loaded: @exe@/../lib/libswiftTestSupport.dylib"
-sim support_stray "$CORE_LINE" "dyld: loaded: $T/stray/libswiftTestSupport.dylib"
+sim loads_ok "$CORE_LINE" "$CXX_LINE" "dyld: loaded: /usr/lib/libc++.1.dylib"
+sim loads_stray "$CORE_LINE" "$CXX_LINE" "dyld: loaded: $T/stray/libswiftDarwin.dylib"
+sim support_ok "$CORE_LINE" "$CXX_LINE" "dyld: loaded: @exe@/../lib/libswiftTestSupport.dylib"
+sim support_stray "$CORE_LINE" "$CXX_LINE" "dyld: loaded: $T/stray/libswiftTestSupport.dylib"
 # os_support / os_shipped: loads_ok plus, in a modern dyld's form, an OS libswift* image.
-sim os_support "dyld[1]: <UUID> $T/prefix/lib/swift/libswiftCore.dylib" "dyld[1]: <UUID> /usr/lib/libswiftPrespecialized.dylib"
-sim os_shipped "dyld[1]: <UUID> $T/prefix/lib/swift/libswiftCore.dylib" "dyld[1]: <UUID> /usr/lib/libswiftCore.dylib"
-sim up_core "$CORE_LINE"
-sim up_support "$CORE_LINE" "dyld: loaded: @exe@/../../lib/libswiftTestSupport.dylib"
+sim os_support "dyld[1]: <UUID> $T/prefix/lib/swift/libswiftCore.dylib" "dyld[1]: <UUID> $T/libcxx22/lib/libc++.1.dylib" \
+  "dyld[1]: <UUID> /usr/lib/libswiftPrespecialized.dylib"
+sim os_shipped "dyld[1]: <UUID> $T/prefix/lib/swift/libswiftCore.dylib" "dyld[1]: <UUID> $T/libcxx22/lib/libc++.1.dylib" \
+  "dyld[1]: <UUID> /usr/lib/libswiftCore.dylib"
+sim up_core "$CORE_LINE" "$CXX_LINE"
+sim up_support "$CORE_LINE" "$CXX_LINE" "dyld: loaded: @exe@/../../lib/libswiftTestSupport.dylib"
+# cxx_two: a second libc++ stays loaded. cxx_none: none of the family's. cxx_stray: the one, from elsewhere.
+# cxx_unloaded: a second one mapped, then dropped (dyld's `unloaded:`), leaving one.
+sim cxx_two "$CORE_LINE" "$CXX_LINE" "dyld: loaded: $T/stray/libc++.1.dylib"
+sim cxx_none "$CORE_LINE" "dyld: loaded: /usr/lib/libc++.1.dylib"
+sim cxx_stray "$CORE_LINE" "dyld: loaded: $T/stray/libc++.1.dylib"
+sim cxx_unloaded "$CORE_LINE" "$CXX_LINE" "dyld: loaded: $T/stray/libc++.1.dylib" "dyld: unloaded: $T/stray/libc++.1.dylib"
+# cxx_child: a test that spawns itself; the child inherits DYLD_PRINT_LIBRARIES and prints the same one again.
+# cxx_respelled: the one file, named by Core's rpath and by its plain path.
+sim cxx_child "$CORE_LINE" "$CXX_LINE" "$CORE_LINE" "$CXX_LINE"
+sim cxx_child_two "$CORE_LINE" "$CXX_LINE" "$CORE_LINE" "$CXX_LINE" "dyld: loaded: $T/stray/libc++.1.dylib"
+sim cxx_respelled "$CORE_LINE" "$CXX_LINE" "dyld: loaded: $T/libcxx22/lib/libc++.1.dylib"
 # real_*: real programs linking the fake runtime, for the cases that take dyld's own output.
 cc -o "$T/real_ok" "$T/useCore.c" -L"$T/prefix/lib/swift" -lswiftCore -Wl,-rpath,"$T/prefix/lib/swift"
 cc -o "$T/real_stray" "$T/useBoth.c" -L"$T/stray" -lswiftDarwin -L"$T/prefix/lib/swift" -lswiftCore \
@@ -224,6 +250,63 @@ case "$out" in *'exited non-zero'*) ;; *) fail "crasher: exit not reported as be
 kid="$(cat "$T/pid")"; [ -n "$kid" ] || fail "crasher wrote no pid"
 if kill -0 "$kid" 2>/dev/null; then kill -9 "$kid"; fail "the crashed run's child $kid outlived it"; fi
 
+echo "-- a test that times out is sampled, in every process of its group, before it is killed"
+rm -f "$T/pid" "$T/samplelog"; rm -rf "$T/samples"; b="$(bundle forker)"; rc=0
+out="$(FAKE_SAMPLE_LOG="$T/samplelog" SELFTEST_SAMPLES="$T/samples" SELFTEST_PIDFILE="$T/pid" SWIFT_RUNTIME_PREFIX="$T/prefix" SELFTEST_TIMEOUT=1 sh "$b/run-selftest.sh" 2>&1)" || rc=$?
+[ "$rc" = 1 ] || fail "sampled timeout: rc=$rc: $out"
+case "$out" in *'FAIL: forker -- run 1 of 1 timed out after 1 s'*) ;; *) fail "sampled timeout: FAIL line changed: $out" ;; esac
+kid="$(cat "$T/pid")"; [ -n "$kid" ] || fail "forker wrote no pid"
+[ "$(wc -l < "$T/samplelog")" -ge 2 ] || fail "sampled timeout: the fake sample was not called for the parent and the child: $(cat "$T/samplelog")"
+grep -q "^$kid [0-9]" "$T/samplelog" || fail "sampled timeout: the child $kid was not sampled: $(cat "$T/samplelog")"
+[ -s "$T/samples/sample-$kid.txt" ] || fail "sampled timeout: no sample file for the child $kid"
+case "$out" in *'fake_top_frame'*) ;; *) fail "sampled timeout: excerpt not on stderr: $out" ;; esac
+case "$out" in *'call-graph-line'*|*'binary-image-line'*) fail "sampled timeout: more than the top-of-stack section reached stderr: $out" ;; esac
+grep -q binary-image-line "$T/samples/sample-$kid.txt" || fail "sampled timeout: the file lacks the whole sample"
+if kill -0 "$kid" 2>/dev/null; then kill -9 "$kid"; fail "the sampled run's child $kid outlived it"; fi
+
+echo "-- the samples go to ./samples beside the bundle unless SELFTEST_SAMPLES says"
+b="$(bundle sleeper)"; rc=0
+out="$(SWIFT_RUNTIME_PREFIX="$T/prefix" SELFTEST_TIMEOUT=1 sh "$b/run-selftest.sh" 2>&1)" || rc=$?
+[ "$rc" = 1 ] || fail "default samples dir: rc=$rc: $out"
+ls "$b"/samples/sample-*.txt >/dev/null 2>&1 || fail "default samples dir: nothing in $b/samples: $out"
+
+echo "-- a missing or failing sample: one line says so, and the run fails as it always did"
+for smp in "$T/no-such-sample" "$T/failing-sample"; do
+  printf '#!/bin/sh\nexit 1\n' > "$T/failing-sample"; chmod +x "$T/failing-sample"
+  b="$(bundle sleeper)"; rc=0
+  out="$(SELFTEST_SAMPLE="$smp" SWIFT_RUNTIME_PREFIX="$T/prefix" SELFTEST_TIMEOUT=1 sh "$b/run-selftest.sh" 2>&1)" || rc=$?
+  [ "$rc" = 1 ] || fail "sample $smp: rc=$rc: $out"
+  case "$out" in *'FAIL: sleeper -- run 1 of 1 timed out after 1 s'*) ;; *) fail "sample $smp: FAIL line changed: $out" ;; esac
+  case "$out" in *'not sampling'*|*'failed'*) ;; *) fail "sample $smp: no line saying so: $out" ;; esac
+done
+
+echo "-- a log that is closed while the group is stopped (SIGPIPE) must not leave the group stopped"
+# hupper: as forker, but its child ignores SIGHUP: a stopped group orphaned by a dead perl would otherwise be hung up and
+# continued by the kernel, hiding the bug. pipeperl: a perl whose SIGPIPE is the default, whatever this shell inherited.
+sed 's/pid_t p=fork(); if(p==0){/pid_t p=fork(); if(p==0){signal(SIGHUP,SIG_IGN); /; s/#include <stdio.h>/#include <stdio.h>\n#include <signal.h>/' "$T/forker.c" > "$T/hupper.c"
+cc -o "$T/hupper" "$T/hupper.c"
+printf '#!/bin/sh\nexec /usr/bin/perl -e '"'"'$SIG{PIPE}="DEFAULT"; exec "/usr/bin/perl", @ARGV'"'"' -- "$@"\n' > "$T/pipeperl"
+chmod +x "$T/pipeperl"
+rm -f "$T/pid"; b="$(bundle hupper)"
+SELFTEST_PERL="$T/pipeperl" SELFTEST_PIDFILE="$T/pid" SWIFT_RUNTIME_PREFIX="$T/prefix" SELFTEST_TIMEOUT=1 sh "$b/run-selftest.sh" 2>&1 | { exec 0<&-; :; } || :
+kid="$(cat "$T/pid")"; [ -n "$kid" ] || fail "closed log: hupper wrote no pid"
+if kill -0 "$kid" 2>/dev/null; then kill -9 "$kid"; fail "closed log: the child $kid outlived the run (group left stopped?)"; fi
+
+echo "-- a sample that never exits is killed, and the run still ends as a timeout, within the cap"
+printf '#!/bin/sh\nsleep 300\n' > "$T/hung-sample"; chmod +x "$T/hung-sample"
+b="$(bundle sleeper)"; rc=0; start="$(date +%s)"
+out="$(SELFTEST_SAMPLE="$T/hung-sample" SWIFT_RUNTIME_PREFIX="$T/prefix" SELFTEST_TIMEOUT=1 sh "$b/run-selftest.sh" 2>&1)" || rc=$?
+took=$(( $(date +%s) - start ))
+[ "$rc" = 1 ] || fail "hung sample: rc=$rc: $out"
+[ "$took" -le 35 ] || fail "hung sample: took ${took}s, wanted <= 35: $out"
+case "$out" in *'FAIL: sleeper -- run 1 of 1 timed out after 1 s'*) ;; *) fail "hung sample: FAIL line changed: $out" ;; esac
+case "$out" in *'did not finish'*) ;; *) fail "hung sample: not reported: $out" ;; esac
+
+echo "-- a run that passes is never sampled"
+rm -f "$T/samplelog"; b="$(bundle ok)"; rc=0
+out="$(FAKE_SAMPLE_LOG="$T/samplelog" SWIFT_RUNTIME_PREFIX="$T/prefix" sh "$b/run-selftest.sh" 2>&1)" || rc=$?
+[ "$rc" = 0 ] && [ ! -e "$T/samplelog" ] || fail "a passing run was sampled: rc=$rc: $out"
+
 echo "-- upstream/bin/ runs under SELFTEST_UPSTREAM_TIMEOUT, bin/ under SELFTEST_TIMEOUT"
 b="$(bundle ok up:sleeper)"; rc=0
 out="$(SWIFT_RUNTIME_PREFIX="$T/prefix" SELFTEST_TIMEOUT=1 SELFTEST_UPSTREAM_TIMEOUT=10 sh "$b/run-selftest.sh" 2>&1)" || rc=$?
@@ -286,6 +369,21 @@ else
   echo "   this host's dyld loads OS Swift into a program that links libswiftCore ($(echo $os_swift)); not exercised"
 fi
 
+echo "-- --loads: one libc++ besides the OS's stays loaded, libcxx22's from beside the prefix"
+if [ -n "$HOST_SWIFT" ]; then echo "   skipped: $SKIP_WHY"; else
+run "$(bundle cxx_unloaded)" --loads; [ "$rc" = 0 ] || fail "cxx_unloaded: rc=$rc: $out"
+run "$(bundle cxx_child)" --loads; [ "$rc" = 0 ] || fail "cxx_child: rc=$rc: $out"
+run "$(bundle cxx_respelled)" --loads; [ "$rc" = 0 ] || fail "cxx_respelled: rc=$rc: $out"
+run "$(bundle cxx_child_two)" --loads; [ "$rc" = 1 ] || fail "cxx_child_two: rc=$rc: $out"
+case "$out" in *'FAIL: cxx_child_two'*'2 libc++.1.dylib images'*) ;; *) fail "cxx_child_two: the count not named: $out" ;; esac
+run "$(bundle cxx_two)" --loads; [ "$rc" = 1 ] || fail "cxx_two: rc=$rc: $out"
+case "$out" in *'FAIL: cxx_two'*'2 libc++.1.dylib images'*) ;; *) fail "cxx_two: the count not named: $out" ;; esac
+run "$(bundle cxx_none)" --loads; [ "$rc" = 1 ] || fail "cxx_none: rc=$rc: $out"
+case "$out" in *'FAIL: cxx_none'*'0 libc++.1.dylib images'*) ;; *) fail "cxx_none: the count not named: $out" ;; esac
+run "$(bundle cxx_stray)" --loads; [ "$rc" = 1 ] || fail "cxx_stray: rc=$rc: $out"
+case "$out" in *'FAIL: cxx_stray'*"did not load from $T/prefix/../libcxx22/lib"*) ;; *) fail "cxx_stray: the place not named: $out" ;; esac
+fi
+
 echo "-- --loads: a test that loads no libswiftCore from the prefix fails (it checked nothing)"
 if [ -z "$HOST_SWIFT" ]; then
 run "$(bundle ok)" --loads; [ "$rc" = 1 ] || fail "--loads passed a test that loads no libswift*: rc=$rc: $out"
@@ -304,6 +402,32 @@ rc=0; out="$(cd / && SELFTEST_COUNT="$T/count" SWIFT_RUNTIME_PREFIX="$T/prefix" 
 case "$out" in *'PASS (2x + 1x Guard Malloc): upstream/bin/upcounter'*) ;; *) fail "upstream's pass not reported as such: $out" ;; esac
 case "$out" in *'passed=2  failed=0'*) ;; *) fail "not two passes counted: $out" ;; esac
 rm -f "$T/count"
+
+echo "-- SELFTEST_NO_GMALLOC: a listed test runs its plain runs, no Guard Malloc run, and says so; the rest as before"
+b="$(bundle counter up:counter)"; mv "$b/upstream/bin/counter" "$b/upstream/bin/upcounter"
+cp "$b/upstream/bin/upcounter" "$b/upstream/bin/upcounter-Onone"   # unlisted, and the listed name is its prefix
+rc=0; out="$(cd / && SELFTEST_COUNT="$T/count" SWIFT_RUNTIME_PREFIX="$T/prefix" SELFTEST_RUNS=3 SELFTEST_UPSTREAM_RUNS=2 \
+  SELFTEST_NO_GMALLOC="upstream/bin/upcounter" sh "$b/run-selftest.sh" --gate 2>&1)" || rc=$?
+[ "$rc" = 0 ] || fail "no-gmalloc: rc=$rc: $out"
+[ "$(grep -c '/bin/counter$' "$T/count")" = 13 ] || fail "no-gmalloc: bin/counter ran $(grep -c '/bin/counter$' "$T/count") times, not 3 + 10"
+[ "$(grep -c '/upstream/bin/upcounter$' "$T/count")" = 2 ] || fail "no-gmalloc: upstream's ran $(grep -c 'upcounter$' "$T/count") times, not 2"
+[ "$(grep -c '/upstream/bin/upcounter-Onone$' "$T/count")" = 3 ] || fail "no-gmalloc: the unlisted -Onone ran $(grep -c 'upcounter-Onone$' "$T/count") times, not 2 + 1"
+case "$out" in *'PASS (2x, Guard Malloc skipped by SELFTEST_NO_GMALLOC): upstream/bin/upcounter'*) ;; *) fail "no-gmalloc: the skip not said: $out" ;; esac
+case "$out" in *'PASS (2x + 1x Guard Malloc): upstream/bin/upcounter-Onone'*) ;; *) fail "no-gmalloc: the unlisted -Onone not guarded: $out" ;; esac
+rm -f "$T/count"
+
+echo "-- SELFTEST_NO_GMALLOC: a name that is no test here is refused (a stale list must not pass unseen)"
+run_env() { rc=0; out="$(SWIFT_RUNTIME_PREFIX="$T/prefix" SELFTEST_RUNS=2 SELFTEST_NO_GMALLOC="$2" sh "$1/run-selftest.sh" --gate 2>&1)" || rc=$?; }
+run_env "$(bundle ok)" "upstream/bin/nosuch"
+[ "$rc" = 1 ] || fail "no-gmalloc stale: rc=$rc: $out"
+case "$out" in *'SELFTEST_NO_GMALLOC'*'upstream/bin/nosuch'*) ;; *) fail "no-gmalloc stale: not named: $out" ;; esac
+# Names that exist as files but are not how the PASS line names a test, and a glob, which must not expand.
+for n in bin/ok run-selftest.sh 'upstream/bin/*' 'upstream/bin/../bin/ok' .; do
+  run_env "$(bundle ok up:ok)" "$n"
+  case "$rc:$out" in 1:*"SELFTEST_NO_GMALLOC names $n,"*) ;; *) fail "no-gmalloc: '$n' not refused: rc=$rc: $out" ;; esac
+done
+run_env "$(bundle ok)" "ok"; [ "$rc" = 0 ] || fail "no-gmalloc: a bin/ test by its bare name refused: rc=$rc: $out"
+case "$out" in *'PASS (2x, Guard Malloc skipped by SELFTEST_NO_GMALLOC): ok'*) ;; *) fail "no-gmalloc: bin/ok not skipped: $out" ;; esac
 
 echo "-- upstream/bin/: a failure there fails the gate, named; quick mode runs it once"
 run "$(bundle ok up:bad)" --gate; [ "$rc" = 1 ] || fail "upstream bad: rc=$rc: $out"

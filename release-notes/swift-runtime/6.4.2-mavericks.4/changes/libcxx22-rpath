@@ -1,0 +1,1 @@
+The runtime and toolchain need libcxx22 22.1.8-mavericks.28 or newer, installed first; an app that bundles the runtime must give its executable the rpath /usr/local/mavergreen/libcxx22/lib.

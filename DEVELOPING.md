@@ -16,6 +16,9 @@ jobs, one after the other:
 2. `build`: the same run's cross toolchain compiles the 10.9 toolchain's Swift half. Its C++ half is
    compiled by mavericks-clang-22. Its standard library and builtins are the cross package's own bytes.
 
+A run that publishes builds both jobs cold. Only a run that does not publish, whatever started it,
+compiles through ccache (INGREDIENTS.md says when a run publishes).
+
 CI never builds with an earlier Mavergreen release. On OS X 10.9, `self-host.sh` rebuilds the 10.9
 toolchain with the previous release, the only Swift compiler that runs there. The two chains share no
 seed, so a 10.9 rebuild that is the release's bytes shows that neither seed changed what it built.
@@ -44,7 +47,8 @@ Each of these pins removes one such difference:
 
 The runtime and the toolchain build on a 10.9 Mac from this checkout, and the results are byte-identical
 to what CI builds from the same commit. The build scripts run the same recipe on both hosts and pick
-their inputs by host (shipyard's `mavericks_mode.sh`).
+their inputs by host: shipyard's `mavericks_mode.sh` says `mavericks` on OS X 10.9 and `modern` on any
+other host, and `MAVERICKS_MODE` overrides it with one of those two words.
 
 Once, install:
 
@@ -91,11 +95,17 @@ CMake where shipyard is, with a probe that names no SDK, and CMake then asks `xc
 ```sh
 ./build-llvm.sh     # LLVM build support and lld, with clang-22: about 31 min the first time
 ./build.sh          # the runtime, with the installed toolchain: about 5 min
-S="$MAVERICKS_BUILD_ROOT/swift"; R="$S/payload/runtime/usr/local/mavergreen/swift-runtime"
+S="$MAVERICKS_BUILD_ROOT/swift"; R="$S/gate-runtime/usr/local/mavergreen/swift-runtime"
+rm -rf "$S/gate-runtime"; mkdir -p "${R%/*}"; cp -R "$S/payload/runtime/usr/local/mavergreen/swift-runtime" "$R"
+ln -s /usr/local/mavergreen/libcxx22 "${R%/*}/libcxx22"
 SWIFTC=/usr/local/mavergreen/bin/swiftc SWIFT_RUNTIME_PREFIX="$R" SELFTEST_SUPPORT="$S/payload/selftest-support" \
   DIST="$S/dist" sh make-selftest.sh
 ( cd "$S/dist" && tar -xzf swift-runtime-selftest.tar.gz && SWIFT_RUNTIME_PREFIX="$R" sh swift-runtime-selftest/run-selftest.sh --gate )
 ```
+
+The runtime finds libcxx22's libc++ through an rpath relative to its own directory (INGREDIENTS.md "One C++
+runtime"), at `../libcxx22` beside its prefix, so the gate runs a copy beside a link to the installed
+libcxx22, never the payload itself, which `package.sh` packages whole.
 
 `make-selftest.sh` there compiles every `tests/*.swift` with the installed toolchain, so that toolchain
 must have compiler patch 0003 (INGREDIENTS.md): an earlier release refuses `typed_throws_test.swift`,
@@ -130,7 +140,7 @@ our other ObjC tests. `appkit.list` includes two tests that import AppKit and ru
 bridging (none calls into `libswiftAppKit`); they need the AppKit SDK view, so `make-selftest.sh` in `SWIFTC=`
 mode builds them with the swiftc's own view (through `SDK_VIEW` if set). A test `concurrency.list` includes is built once per `%target-run-simple-*` line
 (`upstream/bin/concurrency-<name>-v2` is the second); `--gate` runs each `SELFTEST_UPSTREAM_RUNS` times, then once
-under Guard Malloc, each run within `SELFTEST_UPSTREAM_TIMEOUT` (180 s; ours, `SELFTEST_TIMEOUT`, 60 s). `make-selftest.sh` skips a test whose first line is `// selftest: skip: <reason>`
+under Guard Malloc (none for a test `SELFTEST_NO_GMALLOC` lists; vm-test and vm-test-prebuilt list one pair, INGREDIENTS.md's `on-target:cancellation-gmalloc`), each run within `SELFTEST_UPSTREAM_TIMEOUT` (180 s; ours, `SELFTEST_TIMEOUT`, 60 s). `make-selftest.sh` skips a test whose first line is `// selftest: skip: <reason>`
 (none today). The staged modules are binary: build the bundle with the toolchain that ran `build.sh`.
 
 ### The toolchain: self-hosting
@@ -158,7 +168,8 @@ the second one, file for file:
   nothing checks it. Stage 3 is what makes the check independent of the seed.
 
 The stages land in `$MAVERICKS_BUILD_ROOT/swift/self-host/s<N>/` (`toolchain/`, the package's payload,
-and `runtime/`). `self-host.sh` prints the gate's commands at the end: the self-test bundle built by
+and `runtime/`), each with a link to the installed libcxx22 beside its prefix, where its stdlib's rpath
+looks. `self-host.sh` prints the gate's commands at the end: the self-test bundle built by
 stage 2's `swiftc`, run against stage 2's runtime.
 
 Budget on a 6-core Mac Pro (Xeon E5-1650 v2, 12 threads), from nothing:
@@ -222,9 +233,64 @@ sh scripts/stage-toolchain.sh --stdlib "$S/payload/toolchain-cross/$X/lib/swift"
 ```
 
 `build.sh` holds a host toolchain to this checkout's Swift: `SWIFT_HOST_TOOLCHAIN_VERSION` declares the
-release of one no package installed. The 10.9 toolchain cannot run on a modern Mac (its compiler loads
+release of a prefix with no `mavergreen.plist` (a stage, or a partial copy). The 10.9 toolchain cannot run on a modern Mac (its compiler loads
 its own 10.9 runtime beside the OS's, and crashes), so it is tested on 10.9, and CI runs only a
 translated smoke of it (`tests/toolchain-smoke-test.sh`).
+
+## Building the runtime on Linux
+
+An x86_64 Linux host (Ubuntu 24.04) builds the same runtime payload as a Mac's modern mode. It needs:
+
+- `uuid-dev` and `pkg-config` (the Linux-hosted compiler finds libuuid through them), `cmake`, `ninja`,
+  `python3`, `curl`, `patch` and `tar`;
+- shipyard v1.0.822 or later, with `SHIPYARD_SCRIPTS` naming its `scripts` directory: its
+  `fetch_clang22.sh` supplies mavericks-clang-22's Linux archive, at the release
+  `components/clang22/version` pins (`fetch-clang22.sh` refuses an older shipyard).
+
+```sh
+./build-llvm.sh                       # LLVM build support and ld64.lld, with the swift.org Linux seed's clang
+./build-builtins.sh                   # compiler-rt's builtins, with clang22's Linux archive
+./build-toolchain.sh --host linux     # the Linux-hosted compiler, staged as a prefix with those builtins
+P="${SWIFT_WORK:-$MAVERICKS_BUILD_ROOT/swift/work}/toolchain-linux"
+V="$(. ./pins.env && echo "$SWIFT_VERSION")-local"    # the release a prefix with no mavergreen.plist declares
+SWIFT_HOST_TOOLCHAIN="$P" SWIFT_HOST_TOOLCHAIN_VERSION="$V" ./build.sh
+SWIFT_HOST_TOOLCHAIN="$P" SELFTEST_SUPPORT="$MAVERICKS_BUILD_ROOT/swift/payload/selftest-support" ./make-selftest.sh
+```
+
+`build-builtins.sh` comes before `build-toolchain.sh --host linux`, whose prefix carries its archive (without
+it, the prefix is staged without builtins and says so). On Linux `build.sh` runs in modern mode alone and
+refuses to run without `SWIFT_HOST_TOOLCHAIN`: the swift.org seed branch needs `pkgutil` and `ditto`. It
+reads Mach-O with clang22's `llvm-otool`, `llvm-nm` and `llvm-strings`, and stages the payload in
+`$MAVERICKS_BUILD_ROOT/swift/payload/runtime`, as on a Mac. The Linux-hosted compiler ships in no package.
+
+`make-selftest.sh` builds the self-test bundle with that same prefix's compiler, so every test is built, the
+ones that need compiler patch 0003 and upstream's concurrency tests included; the prefix's `dsymutil` links
+the `-g` ones, and a prefix without one is refused (restage it with `build-toolchain.sh --host linux`).
+Without `SWIFT_HOST_TOOLCHAIN` it refuses to run on Linux. Its `SWIFTC=` mode rewrites rpaths there with
+clang22's `llvm-install-name-tool` (`CLANG22_PREFIX`) or `INSTALL_NAME_TOOL`. No Linux-built bundle has run on
+10.9 yet. With the same inputs and paths, `-O` builds of async code once laid out their coroutine frames
+differently by host, by the order the C++ library that built the compiler sorts in; llvm patch 0007 makes
+every host's compiler lay them out alike (`tests/coro-frame-order-test.sh`), and a Linux-built bundle has
+not been compared byte for byte with a Mac-built one since. `.github/actions/vm-test`'s
+`bundle_mode: prebuilt` is for gating such a bundle against a runtime pkg, for iteration only; a release is
+always gated by the bundle compiled in the guest (`compile`).
+
+The runtime pkg builds on Linux as on a Mac. Its updater is built by `scripts/build-runtime-updater.sh`, which
+release.yml's build-cross runs too, clang22's on either host; Linux has no `shipyard-cmake`, so `cmake` with
+`-DMavericksShipyard_DIR` naming the shipyard checkout stands in. Then `REQUIRE_UPDATER=1 ./package.sh`.
+shipyard's `build_component_pkg.sh` and `set_install_floor.sh` build the pkg, so the same payload, updater and
+`SOURCE_DATE_EPOCH` give the same bytes on both hosts. A pkg installs each mode as staged, so `stage-runtime.sh`
+stages under umask 022, and `package.sh` refuses a group- or world-writable entry.
+
+### In CI
+
+release.yml does all of this on every push, at the run's version, in jobs on Linux runners only, off the release's
+path: `linux-runtime` builds the pkg and the bundle, `vm-test-prebuilt` gates them on 10.9, and `equivalence`
+compares that runtime pkg with build-cross's (`scripts/equivalence-warnings.sh`: warnings, never a failure).
+publish waits for none of them. The Linux-hosted compiler is cached under a key `scripts/compiler-cache-inputs.sh`
+computes from every file its build reads (`COMPILER_BUILD`, in release.yml's `env`, names the scripts), so only a
+change to one of them rebuilds it: cold, in three `linux-compiler-*` jobs
+(`build-toolchain.sh --stop-after llvm` ends the second), because the whole build is longer than one job may run.
 
 ## A Swift bump
 

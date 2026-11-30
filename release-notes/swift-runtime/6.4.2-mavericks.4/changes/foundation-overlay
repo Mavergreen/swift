@@ -1,0 +1,1 @@
+Swift programs on 10.9 can now import Foundation, with its Swift types such as Data, URL, Date and JSONEncoder; API newer than 10.9 is absent (see the readme).
