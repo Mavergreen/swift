@@ -318,6 +318,7 @@ linux() {
   [ -s "$T/vp" ] || { echo "release.yml has no vm-test-prebuilt job"; return 1; }
   grep -qx '    needs: \[version, linux-runtime\]' "$T/vp" || { echo "vm-test-prebuilt does not need version and linux-runtime"; return 1; }
   grep -qx '          prebuilt_artifact: swift-linux' "$T/vp" || { echo "vm-test-prebuilt does not gate linux-runtime's swift-linux"; return 1; }
+  grep -qxF '    if: ${{ !cancelled() && !failure() }}' "$T/vp" || { echo "vm-test-prebuilt is skipped whenever the compiler probe hits (no if that survives a skipped ancestor)"; return 1; }
   # Every artifact a job of the run uploads has a name of its own: swift-linux is never swift-cross or swift-native.
   grep -A3 'uses: actions/upload-artifact@' "$1" | sed -n 's/^ *name: \([^ ]*\).*/\1/p; s/^ *with: { *name: \([^,]*\),.*/\1/p' | sort > "$T/up"
   grep -qx swift-linux "$T/up" && grep -qx swift-cross "$T/up" && grep -qx swift-native "$T/up" || { echo "the run does not upload swift-linux, swift-cross and swift-native: $(tr '\n' ' ' < "$T/up")"; return 1; }
@@ -361,6 +362,7 @@ lin_mutant "a comparison with no Linux pkg" 's/name: swift-linux, path: linux-di
 lin_mutant "a Linux build of another version" 's/^          VERSION_IN: \${{ needs.version.outputs.version }}$/          VERSION_IN: ""/'
 lin_mutant "no gate for the Linux-built bundle" 's/^  vm-test-prebuilt:$/  vm-test-gone:/'
 lin_mutant "a publish that waits for the Linux-built bundle's gate" 's/^    needs: \[collect, scan, vm-test\]$/    needs: [collect, scan, vm-test, vm-test-prebuilt]/'
+lin_mutant "the Linux-built bundle's gate is skipped on a compiler-cache hit" '/^  vm-test-prebuilt:$/,/^    runs-on:/ { /^    if: \${{ !cancelled() \&\& !failure() }}$/d; }'
 lin_mutant "the Linux-built bundle's gate takes build-cross's pkgs" 's/^          prebuilt_artifact: swift-linux$/          prebuilt_artifact: swift-cross/'
 lin_mutant "the Linux runtime uploads under build-cross's name" '/^  linux-runtime:$/,$ s/^          name: swift-linux$/          name: swift-cross/'
 

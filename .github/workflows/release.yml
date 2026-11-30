@@ -1189,6 +1189,8 @@ jobs:
   # that ships; it becomes required, in publish's needs, when Linux becomes the release path.
   vm-test-prebuilt:
     needs: [version, linux-runtime]
+    # platform: GitHub skips a job with no if when any job before it was skipped, and the compiler jobs are skipped whenever the probe hits.
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
     timeout-minutes: 355
     permissions:
