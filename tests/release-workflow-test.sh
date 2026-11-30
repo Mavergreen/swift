@@ -37,7 +37,9 @@
 #   The version comes from shipyard's release-version.sh alone, in release-mode.sh's mode, and a version-check job on
 #   Linux checks it with check-release-version.sh, in that mode, --publishing as the run decided; every macOS job and
 #   publish reach version-check through needs:, no pushed tag starts a run, and publish names product swift-runtime
-#   and the mode.
+#   and the mode. build-cross builds the self-test's CMake fixtures (scripts/build-cmake-fixtures.sh, with
+#   fetch-clang22.sh's clang) and packs them into selftest-support/cmake-fixtures.tar.gz, after staging selftest-support
+#   and before the upload that carries it to vm-test.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d "${TMPDIR:-/tmp}/release-workflow-test.XXXXXX")"
@@ -166,6 +168,32 @@ coro_mutant() {
 coro_mutant "a coroutine frame test that may skip" 's/CORO_FRAME_ORDER_REQUIRED=1 sh tests/sh tests/'
 coro_mutant "a build without the coroutine frame test" '/coro-frame-order-test/d'
 coro_mutant "a coroutine frame test with no cross toolchain before it" '/^      - name: Unpack the same run.s cross toolchain$/d'
+
+# vm-test's 10.9 guest has no shipyard-cmake or ninja, so build-cross builds the self-test's CMake fixtures
+# (scripts/build-cmake-fixtures.sh, with the staged cross toolchain) and packs them into selftest-support as
+# cmake-fixtures.tar.gz, after selftest-support is staged into dist/ and before the upload that carries it to vm-test.
+fixtures() {
+  awk '/^  build-cross:$/ { j = 1; next } /^  [a-z-]+:$/ { j = 0 } j' "$1" > "$T/fjob"
+  st="$(grep -n '^      - name: Stage the self-test.s support for vm-test$' "$T/fjob" | cut -d: -f1)"
+  b="$(grep -n '^          sh scripts/build-cmake-fixtures\.sh "\$PWD/tests" "\$P" "\$CL" "\$RUNNER_TEMP/cmake-fixtures"$' "$T/fjob" | cut -d: -f1)"
+  t="$(grep -n '^          COPYFILE_DISABLE=1 tar --no-xattrs -czf "\$SWIFT_BUILD/dist/selftest-support/cmake-fixtures\.tar\.gz" -C "\$RUNNER_TEMP/cmake-fixtures" bin$' "$T/fjob" | cut -d: -f1)"
+  u="$(grep -n '^      - name: Upload the runtime and cross toolchain pkgs for build and collect' "$T/fjob" | cut -d: -f1)"
+  [ -n "$b" ] || { echo "build-cross does not build the CMake fixtures with scripts/build-cmake-fixtures.sh"; return 1; }
+  [ -n "$t" ] || { echo "build-cross does not pack the CMake fixtures into selftest-support/cmake-fixtures.tar.gz, without xattrs or AppleDouble members (10.9 unpacks it)"; return 1; }
+  [ -n "$st" ] && [ -n "$u" ] && [ "$st" -lt "$b" ] && [ "$b" -lt "$t" ] && [ "$t" -lt "$u" ] \
+    || { echo "build-cross does not build and pack the CMake fixtures after staging selftest-support and before uploading it"; return 1; }
+  grep -q '^          CL="\$(sh \./fetch-clang22\.sh)/bin/clang"$' "$T/fjob" || { echo "build-cross does not build the CMake fixtures with fetch-clang22.sh's clang"; return 1; }
+}
+fixtures "$W" > "$T/why" || fail "release.yml: $(cat "$T/why")"
+fx_mutant() {
+  sed "$2" "$W" > "$T/mutant.yml"; cmp -s "$W" "$T/mutant.yml" && fail "the mutant where $1 changed nothing"
+  if fixtures "$T/mutant.yml" > "$T/why"; then fail "accepted $1"; fi
+  echo "  refused $1: $(cat "$T/why")"
+}
+fx_mutant "a build-cross that builds no CMake fixtures" '/sh scripts\/build-cmake-fixtures\.sh/d'
+fx_mutant "a build-cross that does not pack them" '/cmake-fixtures\.tar\.gz" -C/d'
+fx_mutant "a build-cross that packs them with xattrs" 's/ tar --no-xattrs -czf "\$SWIFT_BUILD\/dist\/selftest-support/ tar -czf "$SWIFT_BUILD\/dist\/selftest-support/'
+fx_mutant "a build-cross that builds them before staging selftest-support" '/^      - name: Stage the self-test.s support for vm-test$/d'
 
 # A publishing run builds cold: build-cross and build, whose pkgs ship, turn MAVERICKS_USE_CCACHE off when the
 # version job says the run publishes, and on otherwise, once, for the whole job; they restore and save their ccache

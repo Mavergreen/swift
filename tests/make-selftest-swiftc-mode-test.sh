@@ -555,8 +555,9 @@ for v in mrc arc mrc-modules arc-modules objcxx objcxx-modules; do
 done
 no_view_skip "$T/out" "SWIFTC= mode with SDK_VIEW left something out"
 
-echo "-- tests/cmake/<dir>/ with a BEHAVIOURS file: configured, built and installed through shipyard-cmake, its programs and"
-echo "   frameworks in bin/; tests/cmake/sample (no BEHAVIOURS) is not built; the default mode skips them, saying so"
+echo "-- tests/cmake/<dir>/ with a BEHAVIOURS file: configured, built and installed through shipyard-cmake"
+echo "   (scripts/build-cmake-fixtures.sh), its programs and frameworks in bin/, named in cmake-fixtures; tests/cmake/sample"
+echo "   (no BEHAVIOURS) is not built"
 mkdir -p "$T/msrc/cmake" "$T/tc/bin" "$T/tc/share/cmake/MavergreenSwift" "$T/tc/libexec/mavergreen-swift" "$T/inst/bin" "$T/cm/bin"
 cp "$T/src/zz_flags_test.swift" "$T/msrc/"
 cp -R "$REPO/tests/cmake/iterm2" "$REPO/tests/cmake/sample" "$T/msrc/cmake/"
@@ -566,22 +567,31 @@ cp "$T/fake-swiftc" "$T/tc/bin/swiftc"; ln -s ../../tc/bin/swiftc "$T/inst/bin/s
 mkdir -p "$T/fsdk/MacOSX10.9.sdk"
 printf '#!/bin/sh\necho "fetch_sdk MAVERICKS_SDK_SETTINGS_JSON=$MAVERICKS_SDK_SETTINGS_JSON $*" >> "%s/cmake-calls"\necho "%s/fsdk/MacOSX10.9.sdk"\n' "$T" "$T" \
   > "$T/tc/libexec/mavergreen-swift/fetch_sdk.sh"
-# shipyard-cmake: logs each call; --install writes what the iTerm2 fixture installs (a program, two frameworks) under
-# --prefix, and the build directory's install_manifest.txt, as cmake does.
+# shipyard-cmake: logs each call; --install writes what the iTerm2 fixture installs (two programs, two frameworks) under
+# --prefix, as cmake does.
 cat > "$T/cm/bin/shipyard-cmake" <<EOF2
 #!/bin/sh
 echo "\$*" >> "$T/cmake-calls"
 [ "\$1" = --install ] || exit 0
-bd="\$2"; p="\$4"; m="\$bd/install_manifest.txt"; mkdir -p "\$p/bin"; : > "\$m"
-printf '#!/bin/sh\n' > "\$p/bin/iterm2_fixture"; chmod +x "\$p/bin/iterm2_fixture"; echo "\$p/bin/iterm2_fixture" >> "\$m"
+bd="\$2"; p="\$4"; mkdir -p "\$p/bin"; : > "\$bd/install_manifest.txt"
+for x in iterm2_fixture iterm2_combo_filter; do printf '#!/bin/sh\n' > "\$p/bin/\$x"; chmod +x "\$p/bin/\$x"; done
 for f in BetterFontPicker SearchableComboListView; do
   v="\$p/bin/\$f.framework/Versions/A"; mkdir -p "\$v/Resources"
-  printf x > "\$v/\$f"; chmod +x "\$v/\$f"; echo "\$v/\$f" >> "\$m"
-  printf x > "\$v/Resources/Info.plist"; echo "\$v/Resources/Info.plist" >> "\$m"
-  ln -s A "\$p/bin/\$f.framework/Versions/Current"; ln -s Versions/Current/\$f "\$p/bin/\$f.framework/\$f"; echo "\$p/bin/\$f.framework/\$f" >> "\$m"
+  printf x > "\$v/\$f"; chmod +x "\$v/\$f"; printf x > "\$v/Resources/Info.plist"
+  ln -s A "\$p/bin/\$f.framework/Versions/Current"; ln -s Versions/Current/\$f "\$p/bin/\$f.framework/\$f"
 done
 EOF2
 printf '#!/bin/sh\nexit 0\n' > "$T/cm/bin/ninja"; chmod +x "$T/cm/bin/shipyard-cmake" "$T/cm/bin/ninja"
+BUNDLED="bin/iterm2_fixture bin/iterm2_combo_filter bin/BetterFontPicker.framework/Versions/A/BetterFontPicker
+         bin/SearchableComboListView.framework/Versions/A/SearchableComboListView"
+# bundled <tarball> <what> -- the bundle holds the fixture's programs, frameworks (their links links) and cmake-fixtures.
+bundled() {
+  [ -f "$1" ] || fail "$2: no tarball"
+  for f in $BUNDLED; do tar -tzf "$1" | grep -q "swift-runtime-selftest/$f\$" || fail "$2: the bundle lacks $f: $(tar -tzf "$1")"; done
+  rm -rf "$T/xb"; mkdir -p "$T/xb"; tar -xzf "$1" -C "$T/xb"
+  [ -L "$T/xb/swift-runtime-selftest/bin/BetterFontPicker.framework/BetterFontPicker" ] || fail "$2: the framework's link is not a link"
+  [ "$(cat "$T/xb/swift-runtime-selftest/cmake-fixtures")" = iterm2 ] || fail "$2: cmake-fixtures does not name iterm2 alone"
+}
 rm -f "$T/cmake-calls" "$T/int-calls"
 tarball="$( PATH="$T/cm/bin:$T/bin:$PATH" CLANG22_PREFIX="$T/c22" SWIFTC="$T/inst/bin/swiftc" SWIFT_RUNTIME_PREFIX="$P" \
   SELFTEST_SRC="$T/msrc" DIST="$T/dist" sh "$REPO/make-selftest.sh" 2> "$T/out" | tail -1)" || fail "SWIFTC= mode with a cmake fixture failed: $(cat "$T/out")"
@@ -598,30 +608,57 @@ done
 grep -qx 'fetch_sdk MAVERICKS_SDK_SETTINGS_JSON=1 ' "$T/cmake-calls" || fail "the SDK is not the toolchain's fetch_sdk.sh's with SDKSettings.json: $(cat "$T/cmake-calls")"
 bd="$(printf '%s\n' "$c" | sed 's/.* -B \([^ ]*\) .*/\1/')"
 grep -qx -- "--build $bd" "$T/cmake-calls" || fail "no build of $bd: $(cat "$T/cmake-calls")"
-grep -qx -- "--install $bd --prefix $T/dist/swift-runtime-selftest" "$T/cmake-calls" || fail "no install into the bundle: $(cat "$T/cmake-calls")"
+grep -q -- "^--install $bd --prefix " "$T/cmake-calls" || fail "no install: $(cat "$T/cmake-calls")"
 [ ! -d "$bd" ] || fail "the build directory $bd was left behind"
-for f in bin/iterm2_fixture bin/BetterFontPicker.framework/Versions/A/BetterFontPicker \
-         bin/SearchableComboListView.framework/Versions/A/SearchableComboListView; do
-  tar -tzf "$tarball" | grep -q "swift-runtime-selftest/$f\$" || fail "the bundle lacks $f: $(tar -tzf "$tarball")"
+bundled "$tarball" "built here"
+for f in $BUNDLED; do
   grep -qx -- "llvm -rpath /usr/local/mavergreen/swift-runtime/lib/swift $P/lib/swift $T/dist/swift-runtime-selftest/$f" "$T/int-calls" \
     || fail "no rpath replacement for $f: $(cat "$T/int-calls")"
 done
 if grep -q -e 'Info\.plist' -e 'framework/BetterFontPicker$' "$T/int-calls"; then fail "rewrote a non-binary or a link: $(cat "$T/int-calls")"; fi
 grep -qxF 'built: cmake fixture iterm2' "$T/out" || fail "did not say it built the fixture: $(cat "$T/out")"
 
-echo "-- tests/cmake/: SELFTEST_CMAKE_BUILD keeps the build directory; without shipyard-cmake or ninja, or in the default mode,"
-echo "   the fixtures are skipped, saying so"
+echo "-- tests/cmake/: SELFTEST_CMAKE_BUILD keeps the build directory"
 rm -f "$T/cmake-calls"
 ( unset SWIFT_RUNTIME_PREFIX; PATH="$T/cm/bin:$T/bin:$PATH" CLANG22_PREFIX="$T/c22" SWIFTC="$T/inst/bin/swiftc" SELFTEST_CMAKE_BUILD="$T/keep" \
   SELFTEST_SRC="$T/msrc" DIST="$T/dist" sh "$REPO/make-selftest.sh" ) > "$T/out" 2>&1 || fail "SELFTEST_CMAKE_BUILD failed: $(cat "$T/out")"
 grep -q -- "-B $T/keep/iterm2 " "$T/cmake-calls" && [ -f "$T/keep/iterm2/install_manifest.txt" ] \
   || fail "the build directory is not $T/keep/iterm2, kept: $(cat "$T/cmake-calls")"
+
+echo "-- tests/cmake/: without shipyard-cmake and ninja, SELFTEST_SUPPORT's cmake-fixtures.tar.gz (build-cross's) goes in"
+echo "   instead; without that either, none does, saying so, and cmake-fixtures still names the fixture"
+# PATH without each directory that holds a shipyard-cmake or a ninja, as the 10.9 guest's.
+NOCM="$(printf '%s\n' "$T/darwin:$T/bin:$PATH" | tr ':' '\n' | while IFS= read -r d; do
+  [ -n "$d" ] && [ ! -x "$d/shipyard-cmake" ] && [ ! -x "$d/ninja" ] && printf '%s:' "$d"; done)"; NOCM="${NOCM%:}"
+FXS="$T/fxsup"; mkdir -p "$FXS/lib" "$FXS/modules/StdlibUnittest.swiftmodule" "$FXS/upstream" "$T/fxp"
+: > "$FXS/lib/libswiftStdlibUnittest.dylib"; : > "$FXS/lib/libswiftSwiftPrivate.dylib"
+# What build-cross packs: the fixture's install (the fake shipyard-cmake's), bin/ and all.
+mkdir -p "$T/fxbd"; PATH="$T/cm/bin:$PATH" shipyard-cmake --install "$T/fxbd" --prefix "$T/fxp"
+( cd "$T/fxp" && tar -czf "$FXS/cmake-fixtures.tar.gz" bin )
+rm -f "$T/cmake-calls" "$T/int-calls"
+tarball="$( PATH="$NOCM" CLANG22_PREFIX="$T/c22" SWIFTC="$T/inst/bin/swiftc" SWIFT_RUNTIME_PREFIX="$P" \
+  SELFTEST_SUPPORT="$FXS" SELFTEST_SRC="$T/msrc" DIST="$T/dist" sh "$REPO/make-selftest.sh" 2> "$T/out" | tail -1)" \
+  || fail "SWIFTC= mode with a prebuilt fixture failed: $(cat "$T/out")"
+[ -f "$tarball" ] || fail "no tarball with a prebuilt fixture: $(cat "$T/out")"
+[ ! -f "$T/cmake-calls" ] || fail "ran shipyard-cmake without it on PATH: $(cat "$T/cmake-calls")"
+grep -q "the cmake fixtures are $FXS/cmake-fixtures.tar.gz's, built elsewhere (no shipyard-cmake and ninja on PATH here)" "$T/out" \
+  || fail "did not say the fixtures are SELFTEST_SUPPORT's: $(cat "$T/out")"
+bundled "$tarball" "prebuilt"
+for f in $BUNDLED; do
+  grep -qx -- "llvm -rpath /usr/local/mavergreen/swift-runtime/lib/swift $P/lib/swift $T/dist/swift-runtime-selftest/$f" "$T/int-calls" \
+    || fail "prebuilt: no rpath replacement for $f: $(cat "$T/int-calls")"
+done
+tarball="$( unset SWIFT_RUNTIME_PREFIX; PATH="$NOCM" CLANG22_PREFIX="$T/c22" SWIFTC="$T/inst/bin/swiftc" \
+  SELFTEST_SRC="$T/msrc" DIST="$T/dist" sh "$REPO/make-selftest.sh" 2> "$T/out" | tail -1)" || fail "SWIFTC= mode without shipyard-cmake failed: $(cat "$T/out")"
+[ -f "$tarball" ] || fail "no tarball without shipyard-cmake: $(cat "$T/out")"
+grep -qF 'make-selftest: the cmake fixtures were not built (no shipyard-cmake and ninja on PATH) and SELFTEST_SUPPORT has no cmake-fixtures.tar.gz: the bundle'"'"'s gate will fail each' "$T/out" \
+  || fail "did not say the fixtures are missing: $(cat "$T/out")"
+if tar -tzf "$tarball" | grep -q 'bin/iterm2_fixture$'; then fail "a bundle with no fixture built holds one"; fi
+tar -xzf "$tarball" -C "$T/xb" swift-runtime-selftest/cmake-fixtures && [ "$(cat "$T/xb/swift-runtime-selftest/cmake-fixtures")" = iterm2 ] \
+  || fail "a bundle missing its fixture does not name it in cmake-fixtures"
+
+echo "-- tests/cmake/: the default mode skips the fixtures, saying so"
 rm -f "$T/cmake-calls"
-( unset SWIFT_RUNTIME_PREFIX; PATH="$T/darwin:$T/bin:/usr/bin:/bin" CLANG22_PREFIX="$T/c22" SWIFTC="$T/inst/bin/swiftc" \
-  SELFTEST_SRC="$T/msrc" DIST="$T/dist" sh "$REPO/make-selftest.sh" ) > "$T/out" 2>&1 || fail "SWIFTC= mode without shipyard-cmake failed: $(cat "$T/out")"
-grep -qxF 'skipped: cmake fixtures need shipyard-cmake and ninja on PATH' "$T/out" || fail "did not say why the fixtures were skipped: $(cat "$T/out")"
-[ ! -f "$T/cmake-calls" ] || fail "ran shipyard-cmake: $(cat "$T/cmake-calls")"
-# The default mode, with SWIFT_HOST_TOOLCHAIN's compiler (above).
 ( unset SWIFT_RUNTIME_PREFIX SWIFTC TC; PATH="$T/cm/bin:$T/bin:$PATH" CLANG22_PREFIX="$T/c22" SWIFT_HOST_TOOLCHAIN="$T/htc" \
   SWIFT_WORK="$T/work" SHIPYARD_SCRIPTS="$T/shipyard" SELFTEST_SRC="$T/msrc" DIST="$T/dist" sh "$REPO/make-selftest.sh" ) > "$T/out" 2>&1 \
   || fail "the default mode failed with a cmake fixture: $(cat "$T/out")"

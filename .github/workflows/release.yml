@@ -370,6 +370,19 @@ jobs:
       - name: Stage the self-test's support for vm-test
         run: cp -R "$SWIFT_BUILD/payload/selftest-support" "$SWIFT_BUILD/dist/selftest-support"
 
+      # The self-test's CMake fixtures (tests/cmake/<name>/ with a BEHAVIOURS file), which vm-test's 10.9 guest cannot
+      # build (it has no shipyard-cmake or ninja): built here through the staged cross toolchain's CMake package, and
+      # carried in selftest-support as cmake-fixtures.tar.gz, which make-selftest.sh's SWIFTC= mode unpacks into the
+      # bundle there. The bundle names each fixture (cmake-fixtures), and run-selftest.sh fails one it lacks.
+      - name: Build the self-test's CMake fixtures for vm-test
+        run: |
+          P="$SWIFT_BUILD/payload/toolchain-cross/usr/local/mavergreen/swift-toolchain-cross"
+          CL="$(sh ./fetch-clang22.sh)/bin/clang"
+          sh scripts/build-cmake-fixtures.sh "$PWD/tests" "$P" "$CL" "$RUNNER_TEMP/cmake-fixtures"
+          # platform: 10.9's libarchive refuses the xattr pax headers a modern bsdtar writes, and unpacks this there.
+          COPYFILE_DISABLE=1 tar --no-xattrs -czf "$SWIFT_BUILD/dist/selftest-support/cmake-fixtures.tar.gz" -C "$RUNNER_TEMP/cmake-fixtures" bin
+          tar -tzf "$SWIFT_BUILD/dist/selftest-support/cmake-fixtures.tar.gz"
+
       # build reads the cross toolchain pkg from this (its compiler's Swift half, and the stdlib and
       # builtins it stages); collect signs every pkg in it, beside build's. On a -mavericks.1 release it
       # carries the swift.org mirror too, so build downloads that once per Swift version. vm-test reads
@@ -711,7 +724,9 @@ jobs:
   # upgrade, as a user's is), the family install checks, the installed swiftc builds the self-test bundle on 10.9
   # itself (make-selftest.sh's SWIFTC= mode), and the bundle's gate runs against the installed runtime: 500x plus
   # 10x under Guard Malloc, at -O and -Onone, after a --loads run (each test once, every libswift* read from where it
-  # must load from), and upstream's own tests (build-cross's selftest-support) at 20x plus 1x under Guard Malloc.
+  # must load from), and upstream's own tests (build-cross's selftest-support) at 20x plus 1x under Guard Malloc. The
+  # bundle's CMake fixtures (iterm2_fixture and its frameworks) are build-cross's, from selftest-support's
+  # cmake-fixtures.tar.gz, as the guest has no shipyard-cmake or ninja to build them; a bundle without them fails.
   # Then the native toolchain's smoke runs, natively, its load commands read with mavericks-clang-22's llvm-otool
   # and llvm-nm (10.9's are Command Line Tools stubs), installed, with the Longboat its pkg requires, before the
   # self-test is built: the gate checks upstream's tests' output with FileCheck, which only clang22 ships. What the

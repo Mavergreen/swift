@@ -18,6 +18,8 @@
 #                       $SWIFT_RUNTIME_PREFIX/../libcxx22/lib, where the runtime's rpath reaches it. The one
 #                       mode that sets a DYLD variable, and only on the test's own command.
 #          The default and --loads run upstream/bin/* too, once each, after bin/*.
+#          Each fixture cmake-fixtures names (make-selftest.sh's, one per line) must have its bin/<name>_fixture here, in
+#          every mode: one that does not is a failure, never a pass.
 #          An upstream/bin/<N> (or <N>-Onone) with an upstream/check/<N>.args passes only when each run's
 #          stdout, its exit status checked first, matches upstream/check/<N>.swift under FileCheck with
 #          the options that file lists, one per line (make-selftest.sh); without a FileCheck the test fails.
@@ -307,6 +309,18 @@ for t in upstream/bin/*; do
   name="$t"
   run_one "$t" "$UPRUNS" 1
 done
+
+# The cmake fixtures make-selftest.sh named in cmake-fixtures: each one's bin/<name>_fixture, built with the bundle or
+# carried into it prebuilt, must be here, or the gate fails for it (a fixture that never ran must not read green).
+if [ -f cmake-fixtures ]; then
+  while IFS= read -r n; do
+    [ -n "$n" ] || continue
+    if ! { [ -f "bin/${n}_fixture" ] && [ -x "bin/${n}_fixture" ]; }; then
+      printf '  FAIL: %s -- cmake-fixtures names the fixture %s, and the bundle has no bin/%s\n' "${n}_fixture" "$n" "${n}_fixture"
+      fail=$((fail + 1)); failed="$failed ${n}_fixture"
+    fi
+  done < cmake-fixtures
+fi
 
 echo "----------------------------------------"
 echo "passed=$pass  failed=$fail"

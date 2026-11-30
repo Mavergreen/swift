@@ -92,11 +92,14 @@
 #          `shipyard-cmake -G Ninja -DCMAKE_PREFIX_PATH=<toolchain prefix>` (SWIFT_TOOLCHAIN_PREFIX, else the
 #          prefix SWIFTC is in, its links followed), clang22's clang (picked as for the callers above), the SDK
 #          (SDKROOT, else the toolchain's fetch_sdk.sh's, with SDKSettings.json), 10.9 and x86_64; built; and
-#          installed into the bundle, its programs in bin/ and its frameworks beside them, each binary's rpath
-#          replaced as each test's is. SELFTEST_CMAKE_BUILD=<dir> keeps the build directories (<dir>/<name>), so a
-#          second run reuses a fixture's downloads. Without shipyard-cmake and ninja on PATH, or a toolchain with no
-#          share/cmake/MavergreenSwift, the fixtures are skipped, saying so; the default mode skips them too, with
-#          "skipped: cmake fixtures need an installed or staged toolchain".
+#          installed into the bundle (scripts/build-cmake-fixtures.sh), its programs in bin/, bin/<name>_fixture among
+#          them, and its frameworks beside them, each binary's rpath replaced as each test's is.
+#          SELFTEST_CMAKE_BUILD=<dir> keeps the build directories (<dir>/<name>), so a second run reuses a fixture's
+#          downloads. Without shipyard-cmake and ninja on PATH, or a toolchain with no share/cmake/MavergreenSwift
+#          (vm-test's 10.9 guest), the fixtures are SELFTEST_SUPPORT's cmake-fixtures.tar.gz, which CI's build-cross
+#          built, unpacked into bin/ the same way; without that either, none, saying so. Either way the bundle's
+#          cmake-fixtures names every fixture, and run-selftest.sh fails each whose bin/<name>_fixture it lacks. The
+#          default mode skips them, with "skipped: cmake fixtures need an installed or staged toolchain".
 #          SELFTEST_SUPPORT=<dir> (scripts/stage-selftest-support.sh's layout, which build.sh stages as
 #          $SWIFT_BUILD/payload/selftest-support) adds upstream's own tests (spec: "Upstream tests"): each
 #          <dir>/upstream/<layer>/<path>.args, compiled from <path> (for a .gyb, gyb's output beside it) at
@@ -419,11 +422,16 @@ for d in "${SELFTEST_SRC:-$REPO/tests}"/objc/*/; do
   cp "$OBJD/$n/lib$n.dylib" "$B/bin/"
 done
 # Each tests/cmake/<dir>/ that holds a BEHAVIOURS file (a fixture; tests/cmake/sample is cmake-module-test.sh's) is a
-# CMake project built through the toolchain's CMake module, MavergreenSwift, and installed into the bundle: its
-# programs into bin/, its frameworks beside them (run-selftest.sh runs no bin/*.framework). SWIFTC= mode only.
+# CMake project built through the toolchain's CMake package, MavergreenSwift (scripts/build-cmake-fixtures.sh), its
+# programs installed into bin/ and its frameworks beside them (run-selftest.sh runs no bin/*.framework). SWIFTC= mode
+# only. Where it cannot build them (no shipyard-cmake and ninja, as in vm-test's 10.9 guest) it takes SELFTEST_SUPPORT's
+# cmake-fixtures.tar.gz, which CI's build-cross built with them; either way the bundle's cmake-fixtures names each
+# fixture, and run-selftest.sh fails each whose bin/<name>_fixture is not in the bundle: never a gate that reads green
+# without them.
 FIXTURES=""
 for d in "$CORPUS"/cmake/*/; do
-  [ -f "$d/BEHAVIOURS" ] && [ -f "$d/CMakeLists.txt" ] && FIXTURES="$FIXTURES ${d%/}"
+  [ -f "$d/BEHAVIOURS" ] && [ -f "$d/CMakeLists.txt" ] || continue
+  d="${d%/}"; FIXTURES="$FIXTURES ${d##*/}"
 done
 if [ -n "$FIXTURES" ] && [ -z "${SWIFTC:-}" ]; then
   echo "skipped: cmake fixtures need an installed or staged toolchain" >&2
@@ -439,47 +447,43 @@ elif [ -n "$FIXTURES" ]; then
     done
     TCP="$(cd "${_r%/*}/.." && pwd)"
   fi
+  CMD="$(mktemp -d "${TMPDIR:-/tmp}/make-selftest-cmake.XXXXXX")"
+  trap 'rm -rf "$CMD" ${OBJD:+"$OBJD"} ${VFSD:+"$VFSD"} ${CVD:+"$CVD"}' EXIT
+  FXP="$CMD/prefix"; mkdir -p "$FXP/bin"
+  PREBUILT="${SELFTEST_SUPPORT:+$SELFTEST_SUPPORT/cmake-fixtures.tar.gz}"
   if [ ! -f "$TCP/share/cmake/MavergreenSwift/MavergreenSwiftConfig.cmake" ]; then
-    echo "skipped: cmake fixtures: the toolchain at $TCP has no share/cmake/MavergreenSwift (SWIFT_TOOLCHAIN_PREFIX)" >&2
+    why="the toolchain at $TCP has no share/cmake/MavergreenSwift (SWIFT_TOOLCHAIN_PREFIX)"
   elif ! command -v shipyard-cmake >/dev/null 2>&1 || ! command -v ninja >/dev/null 2>&1; then
-    echo "skipped: cmake fixtures need shipyard-cmake and ninja on PATH" >&2
+    why="no shipyard-cmake and ninja on PATH"
   else
+    why=""
     if [ -z "$OBJC_CLANG" ]; then
       OBJC_CLANG="$(objc_clang22)/bin/clang" || { echo "make-selftest: no clang22 to build the cmake fixtures (above; CLANG22_PREFIX)" >&2; exit 1; }
     fi
-    [ -x "$OBJC_CLANG" ] || { echo "make-selftest: no clang22 at $OBJC_CLANG to build the cmake fixtures (CLANG22_PREFIX)" >&2; exit 1; }
-    # The SDK: SDKROOT, else the toolchain's own fetch_sdk.sh's, with the SDKSettings.json swiftc records the SDK by.
-    FSDK="${SDKROOT:-}"
-    if [ -z "$FSDK" ]; then
-      FSDK="$(MAVERICKS_SDK_SETTINGS_JSON=1 sh "$TCP/libexec/mavergreen-swift/fetch_sdk.sh")" \
-        || { echo "make-selftest: no Mac OS X 10.9 SDK for the cmake fixtures (SDKROOT)" >&2; exit 1; }
-    fi
-    # SELFTEST_CMAKE_BUILD keeps each fixture's build directory, <dir>/<name>, so a second run reuses its downloads.
-    CMD="${SELFTEST_CMAKE_BUILD:-}"
-    if [ -z "$CMD" ]; then
-      CMD="$(mktemp -d "${TMPDIR:-/tmp}/make-selftest-cmake.XXXXXX")"
-      trap 'rm -rf "$CMD" ${OBJD:+"$OBJD"} ${VFSD:+"$VFSD"} ${CVD:+"$CVD"}' EXIT
-    fi
-    for d in $FIXTURES; do
-      n="${d##*/}"; bd="$CMD/$n"; mkdir -p "$bd"
-      shipyard-cmake -G Ninja -S "$d" -B "$bd" -DCMAKE_PREFIX_PATH="$TCP" \
-        -DCMAKE_C_COMPILER="$OBJC_CLANG" -DCMAKE_OBJC_COMPILER="$OBJC_CLANG" -DCMAKE_OSX_SYSROOT="$FSDK" \
-        -DCMAKE_OSX_DEPLOYMENT_TARGET=10.9 -DCMAKE_OSX_ARCHITECTURES=x86_64 >&2 \
-        || { echo "make-selftest: cmake fixture $n did not configure" >&2; exit 1; }
-      shipyard-cmake --build "$bd" >&2 || { echo "make-selftest: cmake fixture $n did not build" >&2; exit 1; }
-      shipyard-cmake --install "$bd" --prefix "$B" >&2 || { echo "make-selftest: cmake fixture $n did not install" >&2; exit 1; }
-      [ -s "$bd/install_manifest.txt" ] || { echo "make-selftest: cmake fixture $n installed nothing" >&2; exit 1; }
-      # Each program and framework binary it installed takes the staged runtime's rpath, as every test does.
-      if [ -n "${SWIFT_RUNTIME_PREFIX:-}" ]; then
-        while IFS= read -r f; do
-          [ -f "$f" ] && [ ! -L "$f" ] && [ -x "$f" ] || continue
-          "$INT" -rpath /usr/local/mavergreen/swift-runtime/lib/swift "$SWIFT_RUNTIME_PREFIX/lib/swift" "$f" >&2 \
-            || { echo "make-selftest: could not give $f the staged runtime's rpath" >&2; exit 1; }
-        done < "$bd/install_manifest.txt"
-      fi
-      echo "built: cmake fixture $n" >&2
-    done
+    sh "$REPO/scripts/build-cmake-fixtures.sh" "$CORPUS" "$TCP" "$OBJC_CLANG" "$FXP" \
+      || { echo "make-selftest: the cmake fixtures did not build (above)" >&2; exit 1; }
   fi
+  if [ -n "$why" ]; then
+    if [ -n "$PREBUILT" ] && [ -f "$PREBUILT" ]; then
+      echo "make-selftest: the cmake fixtures are $PREBUILT's, built elsewhere ($why here)" >&2
+      ( cd "$FXP" && tar -xzf "$PREBUILT" ) || { echo "make-selftest: could not unpack $PREBUILT" >&2; exit 1; }
+    else
+      echo "make-selftest: the cmake fixtures were not built ($why) and SELFTEST_SUPPORT has no cmake-fixtures.tar.gz: the bundle's gate will fail each" >&2
+    fi
+  fi
+  # Into the bundle: what bin/ holds, links and all, each binary taking the staged runtime's rpath as every test does.
+  for f in "$FXP"/bin/*; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    cp -R "$f" "$B/bin/" || { echo "make-selftest: could not copy $f into the bundle" >&2; exit 1; }
+    if [ -n "${SWIFT_RUNTIME_PREFIX:-}" ]; then
+      find "$B/bin/${f##*/}" -type f -perm -111 | while IFS= read -r m; do
+        "$INT" -rpath /usr/local/mavergreen/swift-runtime/lib/swift "$SWIFT_RUNTIME_PREFIX/lib/swift" "$m" >&2 \
+          || { echo "make-selftest: could not give $m the staged runtime's rpath" >&2; exit 1; }
+      done || exit 1
+    fi
+    echo "built: ${f##*/} (cmake fixture)" >&2
+  done
+  for n in $FIXTURES; do echo "$n"; done > "$B/cmake-fixtures"
 fi
 [ -n "$(ls -A "$B/bin")" ] || { echo "make-selftest: nothing was built" >&2; exit 1; }
 if [ -n "${SELFTEST_SUPPORT:-}" ]; then

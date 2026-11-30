@@ -2,7 +2,8 @@
 # platform: macOS-only -- builds Mach-O fixtures with -dynamiclib and loads libgmalloc.dylib
 # usage: sh tests/selftest-gate-test.sh
 #   Exercises tests/run-selftest.sh against small C fixtures: a clean program, one that exits 1 (and, named
-#   bin/*.dylib, or as a bin/*.framework's binary, is not run),
+#   bin/*.dylib, or as a bin/*.framework's binary, is not run), and a bundle whose cmake-fixtures names a fixture
+#   whose bin/<name>_fixture it lacks fails, in every mode,
 #   one whose heap overrun only Guard Malloc catches, one that outlives SELFTEST_TIMEOUT, and
 #   a program that prints `skipped: <check>: <why>` lines and exits 0 passes, and its PASS line carries them;
 #   (--loads) programs that load the runtime's libswift*.dylib from the prefix or from elsewhere, or none (most
@@ -169,6 +170,18 @@ b="$(bundle ok)"; mkdir -p "$b/bin/Caller.framework/Versions/A"; cp "$T/bad" "$b
 ln -s A "$b/bin/Caller.framework/Versions/Current"; ln -s Versions/Current/Caller "$b/bin/Caller.framework/Caller"
 run "$b"; [ "$rc" = 0 ] || fail "bin/*.framework was run: rc=$rc: $out"
 case "$out" in *Caller*) fail "bin/*.framework was named: $out" ;; *'passed=1  failed=0'*) ;; *) fail "bin/*.framework: wrong count: $out" ;; esac
+
+echo "-- a bundle whose cmake-fixtures names a fixture fails without its bin/<name>_fixture, in every mode, and passes with it"
+for m in --quick --gate --loads; do
+  b="$(bundle ok)"; echo iterm2 > "$b/cmake-fixtures"
+  case "$m" in --quick) run "$b" ;; *) run "$b" "$m" ;; esac
+  [ "$rc" = 1 ] || fail "missing fixture $m: rc=$rc, not 1: $out"
+  case "$out" in *'FAIL: iterm2_fixture -- cmake-fixtures names the fixture iterm2, and the bundle has no bin/iterm2_fixture'*) ;;
+    *) fail "missing fixture $m: not named: $out" ;; esac
+done
+b="$(bundle ok)"; echo iterm2 > "$b/cmake-fixtures"; cp "$T/ok" "$b/bin/iterm2_fixture"
+run "$b"; [ "$rc" = 0 ] || fail "present fixture: rc=$rc: $out"
+case "$out" in *'PASS (run): iterm2_fixture'*) ;; *) fail "present fixture: not run: $out" ;; esac
 
 echo "-- a test that prints skipped: lines and exits 0 passes, and says what it skipped in its PASS line, in quick and gate mode"
 for m in --quick --gate; do
