@@ -4,6 +4,9 @@ iterm2_fixture is an Objective-C program that calls both frameworks through thei
 included as iTerm2's own Objective-C includes them (<BetterFontPicker/BetterFontPicker-Swift.h>,
 <SearchableComboListView/SearchableComboListView-Swift.h>). Both frameworks are built from iTerm2 v3.4.23's
 sources, with the patches in patches/; their nibs are the compiled ones iTerm2's own release ships.
+iterm2_combo_filter is SearchableComboListView's own Swift sources and one more file, a program that checks
+the combo list's filtering: the list's model can be made only by the framework's nib or from inside its
+module, and 10.9 cannot load that nib (below).
 
 What a run on 10.9 exercises
 
@@ -19,10 +22,15 @@ What a run on 10.9 exercises
   comboModel      iTermSearchableComboViewItem and iTermSearchableComboViewGroup made from Objective-C, and
                   an iTermSearchableComboView made from them, as iTerm2's key-action editor makes one, with
                   nothing selected (tag -1).
+  comboFilter     (iterm2_combo_filter) the combo list's model, SearchableComboTableViewController, made
+                  with a table in a scroll view as the nib would hold it and a group of Alpha, Beta and
+                  Alphabet, lists all three; filtered on "alp", as the list's search field filters it, it
+                  lists exactly Alpha and Alphabet.
 
 The build also checks that each class the two nibs name (a custom class, by its Objective-C name or a
-Swift class's mangled one) is a class the frameworks define, and that neither framework compiles the
-stale copies at the top of SearchableComboListView/.
+Swift class's mangled one) is a class the frameworks define, that neither framework compiles the stale
+copies at the top of SearchableComboListView/, and that every binary loads AppKit with an ordinary (not
+weak) load command, its only weak imports from AppKit NSVisualEffectView's.
 
 What a run on 10.9 does not exercise, and why
 
@@ -31,15 +39,15 @@ What a run on 10.9 does not exercise, and why
                   10.10: 10.9's AppKit has no such class, so the nib cannot load there. The check runs only
                   where NSVisualEffectView exists, and otherwise says it was skipped. iTerm2's key-action
                   editor calls -selectItemWithTag: right after making the combo, so on 10.9 it fails there.
-  comboFilter     the combo's list, given Alpha, Beta and Alphabet and the query "alp", keeping Alpha and
-                  Alphabet: the list is made by the same nib, so it is skipped with comboViews.
+                  No host that runs the gate has NSVisualEffectView today, so this check has not yet run.
   the vibrant background
                   NSVisualEffectView (10.10). The class is linked weakly; on 10.9 the subclass is never made,
                   and the list's background is set up only where the class exists.
   opening the pickers
                   willOpenMenu(_:with:), which AppKit sends from 10.11 on. On 10.9 nothing sends it.
   table layout    viewDidLayout (10.10): AppKit does not send it on 10.9, so the overrides that lay out the
-                  tables are marked available from 10.10 and do not run.
+                  tables do not run there (they are marked available from 10.10, as their call to super's
+                  needs).
   first-responder setup
                   viewWillAppear (10.10), likewise: the overrides that focus the search field do not run on
                   10.9.

@@ -9,8 +9,8 @@
 # frameworks' compiled nibs come out of the release ZIP (nibs.tsv, through shipyard's
 # mavericks_extract_resource_members); a nib is never compiled or made here.
 #
-# Installs bin/iterm2_fixture with both frameworks beside it (make-selftest.sh's SWIFTC= mode installs it into the
-# self-test bundle). Configure as make-selftest.sh does: shipyard-cmake -G Ninja, CMAKE_PREFIX_PATH the toolchain,
+# Installs bin/iterm2_fixture with both frameworks beside it, and bin/iterm2_combo_filter (make-selftest.sh's SWIFTC=
+# mode installs them into the self-test bundle). Configure as make-selftest.sh does: shipyard-cmake -G Ninja, CMAKE_PREFIX_PATH the toolchain,
 # clang22 as the C and Objective-C compiler, the 10.9 SDK as the sysroot. scripts/imports-on-10.9.sh, given
 # weak-absent-on-10.9.txt, checks the frameworks import nothing 10.9 lacks.
 cmake_minimum_required(VERSION 3.29)
@@ -123,27 +123,7 @@ set(SEARCHABLE_COMBO_LIST_VIEW_SOURCES
 set(SEARCHABLE_COMBO_LIST_VIEW_RESOURCES SearchableComboView/SearchableComboView.xib)
 set(SEARCHABLE_COMBO_LIST_VIEW_DEMO_SOURCES SearchableComboViewDemo/AppDelegate.swift)
 set(SEARCHABLE_COMBO_LIST_VIEW_DEMO_RESOURCES SearchableComboViewDemo/Assets.xcassets SearchableComboViewDemo/Base.lproj/MainMenu.xib)
-# check_listed(<.xcodeproj> <relative path>...) -- the project's build files ("<name> in Sources" and "in Resources")
-# are exactly the lists' file names, so a new pin whose phases differ fails here rather than building something else.
-function(check_listed project)
-  file(STRINGS "${project}/project.pbxproj" lines REGEX "/\\* [^*]+ in (Sources|Resources) \\*/ = \\{isa = PBXBuildFile;")
-  set(have)
-  foreach(l IN LISTS lines)
-    if(l MATCHES "/\\* ([^*]+) in (Sources|Resources) \\*/ = ")
-      list(APPEND have "${CMAKE_MATCH_1}")
-    endif()
-  endforeach()
-  set(want)
-  foreach(p IN LISTS ARGN)
-    get_filename_component(n "${p}" NAME)
-    list(APPEND want "${n}")
-  endforeach()
-  list(SORT have)
-  list(SORT want)
-  if(NOT have STREQUAL want)
-    message(FATAL_ERROR "iterm2 fixture: ${project}'s sources and resources phases list [${have}], not [${want}]")
-  endif()
-endfunction()
+include("${CMAKE_CURRENT_SOURCE_DIR}/checks.cmake")
 check_listed("${_bfp}/BetterFontPicker.xcodeproj" ${BETTER_FONT_PICKER_SOURCES} ${BETTER_FONT_PICKER_RESOURCES}
   ${BETTER_FONT_PICKER_DEMO_SOURCES} ${BETTER_FONT_PICKER_DEMO_RESOURCES})
 check_listed("${_scl}/SearchableComboListView.xcodeproj" ${SEARCHABLE_COMBO_LIST_VIEW_SOURCES}
@@ -158,27 +138,14 @@ function(in_tree out dir)
   set(${out} "${r}" PARENT_SCOPE)
 endfunction()
 
-# check_no_stale(<target> <source>...) -- SearchableComboListView/*.swift at the top of that directory are six
-# stale copies of SearchableComboView/'s files, which no target's sources phase names; configuration fails if
-# one is among a target's sources.
-function(check_no_stale target)
-  foreach(s IN LISTS ARGN)
-    get_filename_component(d "${s}" DIRECTORY)
-    if(d STREQUAL _scl_dir AND s MATCHES "\\.swift$")
-      message(FATAL_ERROR "iterm2 fixture: ${target} would compile the stale copy ${s}")
-    endif()
-  endforeach()
-endfunction()
-set(_scl_dir "${_scl}")
-
 in_tree(_bfp_swift "${_bfp}" ${BETTER_FONT_PICKER_SOURCES})
 in_tree(_bfp_demo_swift "${_bfp}" ${BETTER_FONT_PICKER_DEMO_SOURCES})
 in_tree(_scl_swift "${_scl}" ${SEARCHABLE_COMBO_LIST_VIEW_SOURCES})
 in_tree(_scl_demo_swift "${_scl}" ${SEARCHABLE_COMBO_LIST_VIEW_DEMO_SOURCES})
-check_no_stale(BetterFontPicker ${_bfp_swift})
-check_no_stale(BetterFontPickerDemo ${_bfp_demo_swift})
-check_no_stale(SearchableComboListView ${_scl_swift})
-check_no_stale(SearchableComboListViewDemo ${_scl_demo_swift})
+check_no_stale(BetterFontPicker "${_scl}" ${_bfp_swift})
+check_no_stale(BetterFontPickerDemo "${_scl}" ${_bfp_demo_swift})
+check_no_stale(SearchableComboListView "${_scl}" ${_scl_swift})
+check_no_stale(SearchableComboListViewDemo "${_scl}" ${_scl_demo_swift})
 
 # framework_resources(<target> <project dir> <nib dir under ITERM2_NIBS> <resource>...) -- the framework's
 # resources phase: every file as it is, but a .xib, whose compiled .nib from the release goes in its place.
@@ -223,14 +190,22 @@ framework_resources(SearchableComboListView "${_scl}" SearchableComboListView ${
 #           exports nothing for it to link to. AppKit-NSVisualEffectView.tbd exports it under AppKit's install name,
 #           so the reference is a weak import from AppKit: on 10.9 it binds to nothing, and the Objective-C runtime
 #           ignores the subclass, which nothing there makes (weak-absent-on-10.9.txt names the guard).
-target_link_libraries(SearchableComboListView PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/AppKit-NSVisualEffectView.tbd" "-framework AppKit")
+#           A per-repo workaround, declared in INGREDIENTS.md: a Recaulk link stub for NSVisualEffectView retires it.
+#           load-commands.cmake (below) checks AppKit's load command stays LC_LOAD_DYLIB.
+set(_vev_stub "${CMAKE_CURRENT_SOURCE_DIR}/AppKit-NSVisualEffectView.tbd")
+target_link_libraries(SearchableComboListView PRIVATE "${_vev_stub}" "-framework AppKit")
+
+# comboFilter's program: SearchableComboListView's own Swift sources and combo-filter/main.swift, one module, as the
+# list model it checks is made only by the framework's nib (which 10.9 cannot load) or from inside the module.
+mavergreen_swift_executable(iterm2_combo_filter SOURCES ${_scl_swift} "${CMAKE_CURRENT_SOURCE_DIR}/combo-filter/main.swift")
+target_link_libraries(iterm2_combo_filter PRIVATE "${_vev_stub}" "-framework AppKit")
 
 # The demo apps are built, never run: @NSApplicationMain in AppDelegate.swift.
 mavergreen_swift_executable(BetterFontPickerDemo SOURCES ${_bfp_demo_swift} PARSE_AS_LIBRARY LINK BetterFontPicker)
 mavergreen_swift_executable(SearchableComboListViewDemo SOURCES ${_scl_demo_swift} PARSE_AS_LIBRARY
   LINK SearchableComboListView)
 
-foreach(_t BetterFontPicker SearchableComboListView BetterFontPickerDemo SearchableComboListViewDemo)
+foreach(_t BetterFontPicker SearchableComboListView BetterFontPickerDemo SearchableComboListViewDemo iterm2_combo_filter)
   target_compile_options(${_t} PRIVATE "${_swift5}")
   target_link_options(${_t} PRIVATE "${_padding}")
 endforeach()
@@ -264,5 +239,20 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/nib-classes.ok"
 add_custom_target(nib_classes ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/nib-classes.ok")
 add_dependencies(iterm2_fixture nib_classes)
 
-install(TARGETS iterm2_fixture RUNTIME DESTINATION bin)
+# AppKit's load command in each binary that links it is LC_LOAD_DYLIB, and its only weak imports from AppKit are the
+# ones weak-absent-on-10.9.txt names (AppKit-NSVisualEffectView.tbd, above).
+find_program(ITERM2_NM NAMES llvm-nm nm HINTS "${_clang_dir}" NO_DEFAULT_PATH)
+find_program(ITERM2_NM NAMES llvm-nm nm)
+set(_lc_binaries $<TARGET_FILE:BetterFontPicker> $<TARGET_FILE:SearchableComboListView> $<TARGET_FILE:iterm2_fixture>
+                 $<TARGET_FILE:iterm2_combo_filter>)
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/load-commands.ok"
+  COMMAND "${CMAKE_COMMAND}" "-DBINARIES=${_lc_binaries}" "-DOTOOL=${ITERM2_OTOOL}" "-DNM=${ITERM2_NM}"
+          "-DALLOW=${CMAKE_CURRENT_SOURCE_DIR}/weak-absent-on-10.9.txt" "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/load-commands.ok"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/load-commands.cmake"
+  DEPENDS BetterFontPicker SearchableComboListView iterm2_fixture iterm2_combo_filter
+          "${CMAKE_CURRENT_SOURCE_DIR}/load-commands.cmake" "${CMAKE_CURRENT_SOURCE_DIR}/weak-absent-on-10.9.txt"
+  COMMENT "Checking that AppKit's load command is LC_LOAD_DYLIB" VERBATIM)
+add_custom_target(load_commands ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/load-commands.ok")
+
+install(TARGETS iterm2_fixture iterm2_combo_filter RUNTIME DESTINATION bin)
 install(TARGETS BetterFontPicker SearchableComboListView FRAMEWORK DESTINATION bin)

@@ -1,3 +1,8 @@
+A per-repo workaround, declared in INGREDIENTS.md (workaround:tests/cmake/iterm2/patches/0001-*): the SDK view
+declares no -[NSView willOpenMenu:withEvent:] (10.11), so upstream's `override` overrides nothing there. Retired by
+Recaulk's swift-appkit declaring -[NSView willOpenMenu:withEvent:] with 10.11 availability, as it declares
+-[NSViewController viewWillAppear] with 10.10's: upstream's override then compiles unchanged.
+
 --- a/BetterFontPicker/BetterFontPicker/Affordance.swift
 +++ b/BetterFontPicker/BetterFontPicker/Affordance.swift
 @@ -91,7 +91,9 @@ public class Affordance : NSPopUpButton, MainViewControllerDelegate {

@@ -1,3 +1,9 @@
+A per-repo workaround, declared in INGREDIENTS.md (workaround:tests/cmake/iterm2/patches/0007-*): the SDK view
+declares no -[NSControl lineBreakMode] / -setLineBreakMode: (10.10), so upstream's textField.lineBreakMode does not
+compile there. Retired by Recaulk's swift-appkit declaring NSControl's lineBreakMode with 10.10 availability and
+librecaulk-objc.a's AppKit root providing it on 10.9 through the control's cell, as both already do for
+NSControl's usesSingleLineMode: upstream's assignment then compiles and runs unchanged.
+
 --- a/BetterFontPicker/BetterFontPicker/TableViewController.swift
 +++ b/BetterFontPicker/BetterFontPicker/TableViewController.swift
 @@ -298,7 +298,8 @@ public class TableViewController: NSViewController, FavoritesDataSourceDelegate,

@@ -12,12 +12,12 @@
 //                  iTermSearchableComboView made with them, as iTerm2's key-action editor makes it, whose selected tag
 //                  is -1 before anything is selected;
 //   comboViews     -selectItemWithTag:, as that editor calls it next, which loads SearchableComboView.nib and selects
-//                  the item;
-//   comboFilter    the combo's list, given the items Alpha, Beta and Alphabet and the query "alp" in its search field,
-//                  keeps exactly Alpha and Alphabet.
+//                  the item.
+// (comboFilter, the combo list's filtering, is iterm2_combo_filter's: the list model is made only by the nib, or
+// from inside the module.)
 // platform: SearchableComboView.nib archives an NSVisualEffectView subclass, and 10.9's AppKit has no
-//           NSVisualEffectView, so the nib cannot load there: comboViews and comboFilter, which need it, run only
-//           where the class exists, and otherwise print "skipped: <check>: ..." (BEHAVIOURS).
+//           NSVisualEffectView, so the nib cannot load there: comboViews runs only where the class exists, and
+//           otherwise prints "skipped: comboViews: ..." (BEHAVIOURS).
 // platform: a window needs a window server session, decided as tests/objc/appkit_headless decides it
 //           (CGSessionCopyCurrentDictionary: this user's, on the console); without one pickerViews prints
 //           "skipped: pickerViews: window: no window server session".
@@ -26,7 +26,6 @@
 #import <Cocoa/Cocoa.h>
 #import <BetterFontPicker/BetterFontPicker-Swift.h>
 #import <SearchableComboListView/SearchableComboListView-Swift.h>
-#include <objc/runtime.h>
 #include <stdio.h>
 #include <unistd.h>
 
@@ -126,25 +125,9 @@ static void comboModel(void) {
   expect([combo selectedTag] == -1, "comboModel: nothing selected yet");
 }
 
-// The item labels the combo's list shows, in order (its table's data source and delegate, the list's own): rows the
-// table may select are items, the others group headings.
-static NSArray<NSString *> *listedItems(NSTableView *tv) {
-  NSMutableArray<NSString *> *r = [NSMutableArray array];
-  id<NSTableViewDataSource> src = [tv dataSource];
-  id<NSTableViewDelegate> del = [tv delegate];
-  NSInteger n = [src numberOfRowsInTableView:tv];
-  for (NSInteger i = 0; i < n; i++) {
-    if (![del tableView:tv shouldSelectRow:i]) continue;
-    NSView *cell = [del tableView:tv viewForTableColumn:nil row:i];
-    [r addObject:[cell isKindOfClass:[NSTextField class]] ? [(NSTextField *)cell stringValue] : @"?"];
-  }
-  return r;
-}
-
-static void comboViewsAndFilter(void) {
+static void comboViews(void) {
   if (NSClassFromString(@"NSVisualEffectView") == Nil) {
     printf("skipped: comboViews: SearchableComboView.nib needs NSVisualEffectView, which this OS lacks\n");
-    printf("skipped: comboFilter: the list is made by SearchableComboView.nib, which needs NSVisualEffectView\n");
     return;
   }
   iTermSearchableComboView *combo = newCombo();
@@ -152,26 +135,6 @@ static void comboViewsAndFilter(void) {
   expect([combo selectItemWithTag:3], "comboViews: selectItemWithTag:");
   expect([combo selectedTag] == 3, "comboViews: the selected tag");
   expect([[combo title] isEqualToString:@"Alphabet"], "comboViews: the selected item's title");
-
-  // The list's view controller, the Swift stored property the combo's list is shown by; its outlets, from the nib,
-  // are Objective-C properties.
-  Ivar iv = class_getInstanceVariable([combo class], "listViewController");
-  expect(iv != NULL, "comboFilter: the combo's listViewController");
-  if (iv == NULL) return;
-  NSViewController<NSTextFieldDelegate> *list = object_getIvar(combo, iv);
-  NSSearchField *field = [list valueForKey:@"searchField"];
-  NSTableView *table = [list valueForKey:@"tableView"];
-  expect(field != nil && table != nil, "comboFilter: the list's search field and table");
-  if (field == nil || table == nil) return;
-  NSArray<NSString *> *before = listedItems(table);
-  expect([before isEqualToArray:(@[ @"Alpha", @"Beta", @"Alphabet" ])], "comboFilter: every item before a query");
-  // Typing in the search field, without the panel: the list tells its delegate (the combo, which would move its
-  // panel, which is not on screen) its new height, so it has none here.
-  [list setValue:nil forKey:@"delegate"];
-  [field setStringValue:@"alp"];
-  [list controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification object:field]];
-  NSArray<NSString *> *after = listedItems(table);
-  expect([after isEqualToArray:(@[ @"Alpha", @"Alphabet" ])], "comboFilter: \"alp\" keeps Alpha and Alphabet");
 }
 
 int main(void) {
@@ -179,7 +142,7 @@ int main(void) {
     fontListAndFilter();
     pickerViews();
     comboModel();
-    comboViewsAndFilter();
+    comboViews();
     if (failures != 0) return 1;
     printf("iterm2_fixture: OK\n");
   }

@@ -4,6 +4,10 @@
 # platform: ld64.lld writes one load command for the libraries that share an install name, weak when the first of
 #           them has only weak references; NSView, which SearchableComboListView references strongly, keeps AppKit's
 #           load command strong (it is AppKit's on 10.9 as on later systems).
+# A per-repo workaround, declared in INGREDIENTS.md (workaround:tests/cmake/iterm2/AppKit-NSVisualEffectView.tbd):
+# retired by a Recaulk link stub for NSVisualEffectView, beside the declaration its SDK view already makes, so that a
+# subclass links as a weak import from AppKit with no stub of its own. The build checks AppKit's load command stays
+# LC_LOAD_DYLIB (load-commands.cmake).
 tbd-version:           4
 targets:               [ x86_64-macos ]
 install-name:          '/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit'

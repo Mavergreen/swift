@@ -1,0 +1,29 @@
+A per-repo workaround, declared in INGREDIENTS.md (workaround:tests/cmake/iterm2/patches/0006-*): the SDK view declares
+-[NSViewController viewDidLayout] with 10.10 availability, and Swift refuses upstream's unguarded
+super.viewDidLayout() in an override not itself marked available from 10.10 (Objective-C's [super viewDidLayout]
+compiles). Retired by Recaulk's swift-appkit declaring -viewDidLayout so that Swift's super call compiles at a 10.9
+deployment target (no 10.10 availability, librecaulk-objc.a's AppKit root giving NSViewController an empty
+-viewDidLayout on 10.9). The viewWillAppear overrides, which call no super, compile unchanged.
+
+--- a/BetterFontPicker/BetterFontPicker/TableViewController.swift
++++ b/BetterFontPicker/BetterFontPicker/TableViewController.swift
+@@ -164,6 +164,8 @@ public class TableViewController: NSViewController, FavoritesDataSourceDelegate,
+         }
+     }
+ 
++    // Mavericks: NSViewController's -viewDidLayout is new in 10.10, and 10.9 never sends it.
++    @available(macOS 10.10, *)
+     @objc(viewDidLayout)
+     public override func viewDidLayout() {
+         layOutTableView()
+--- a/SearchableComboListView/SearchableComboView/SearchableComboTableViewController.swift
++++ b/SearchableComboListView/SearchableComboView/SearchableComboTableViewController.swift
+@@ -293,6 +293,8 @@ class SearchableComboTableViewController: NSViewController {
+         }
+     }
+ 
++    // Mavericks: NSViewController's -viewDidLayout is new in 10.10, and 10.9 never sends it.
++    @available(macOS 10.10, *)
+     @objc(viewDidLayout)
+     public override func viewDidLayout() {
+         layOutTableView()
