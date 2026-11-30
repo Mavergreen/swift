@@ -140,9 +140,9 @@ SDK whatever `SDKROOT` says when you build.
   installed runtime's and `@loader_path/../Frameworks`. Copying it into an app bundle is up to you.
 - `mavergreen_swift_executable(<target> SOURCES <swift>... [PARSE_AS_LIBRARY] [LINK <target>...])` builds a
   Swift program. Give `PARSE_AS_LIBRARY` when its entry point is `@main` or `@NSApplicationMain` in a file
-  not named `main.swift`.
+  not named `main.swift`. A framework named in either one's `LINK` can be `import`ed by its Swift.
 - `mavergreen_swift_link(<target> <framework>)` lets an Objective-C or C target include the framework's
-  headers and link it, with the same rpaths.
+  headers, as `"<M>-Swift.h"` or `<M/M-Swift.h>`, and link it, with the same rpaths.
 
 `find_package(MavergreenSwift 6.4)` asks for at least that Swift version. Objective-C++ can import a
 generated header with or without `-fmodules`: clang 22 turns C++ modules off by its own configuration, as

@@ -25,3 +25,6 @@ mavergreen_swift_executable(swiftapp SOURCES swiftapp/AppDelegate.swift PARSE_AS
 # The same program without PARSE_AS_LIBRARY, built only when asked for: its @main is refused.
 mavergreen_swift_executable(swiftapp_toplevel SOURCES swiftapp/AppDelegate.swift)
 set_target_properties(swiftapp_toplevel PROPERTIES EXCLUDE_FROM_ALL TRUE)
+
+# A Swift program that imports a framework built here.
+mavergreen_swift_executable(swiftclient SOURCES swiftclient/main.swift LINK Greeter)

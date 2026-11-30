@@ -7,8 +7,10 @@
 #   Objective-C program that calls it, recording minOS 10.9, the installed runtime's rpath and
 #   @loader_path/../Frameworks, and that prints "Hello, 10.9" where this host can run it (x86_64, with the
 #   runtime installed); and a Swift program whose @main links with PARSE_AS_LIBRARY and, without it, fails
-#   with "cannot be used in a module that contains top-level code". The decoy stale/Greeter.swift, which
-#   holds #error, is never compiled. A Swift compiler other than the toolchain's, and a generator other
+#   with "cannot be used in a module that contains top-level code"; and a Swift program that imports Greeter
+#   (LINK Greeter), reading its module and the framework's module map, and prints "Hello, 10.9" where it can run.
+#   The Objective-C program includes the generated header as "Greeter-Swift.h" and as <Greeter/Greeter-Swift.h>.
+#   The decoy stale/Greeter.swift, which holds #error, is never compiled. A Swift compiler other than the toolchain's, and a generator other
 #   than Ninja, are refused with the package's message. All of it builds again with the source and build
 #   trees under a directory whose name holds a space. When the toolchain holds the package itself (a staged
 #   one), CMAKE_PREFIX_PATH alone finds it there. The package's version is the Swift version in the
@@ -142,6 +144,9 @@ cases() {
     || fail "Greeter's install name is $("$OTOOL" -D "$F" | tail -1), not @rpath/Greeter.framework/Versions/A/Greeter"
   [ -f "$B/Greeter.framework/Modules/module.modulemap" ] || fail "Greeter.framework has no Modules/module.modulemap"
 
+  echo "-- swiftClient: a Swift program imports Greeter (LINK Greeter) ($B)"
+  [ -x "$B/swiftclient" ] || fail "no swiftclient, which imports Greeter: $(cat "$B.build.log")"
+
   echo "-- moduleNameDiffers: EngineKit.framework, whose umbrella header is Engine.h, imports as a module ($B)"
   [ -x "$B/modapp" ] || fail "no modapp, which does @import EngineKit: $(cat "$B.build.log")"
   m="$B/EngineKit.framework/Modules/module.modulemap"
@@ -166,8 +171,10 @@ cases() {
     [ "$out" = 42 ] || fail "modapp printed '$out', not 42"
     out="$(DYLD_LIBRARY_PATH="$RUN_LIB" "$B/swiftapp")" || fail "swiftapp failed: $out"
     [ "$out" = "Hello from @main" ] || fail "swiftapp printed '$out'"
+    out="$(DYLD_LIBRARY_PATH="$RUN_LIB" "$B/swiftclient")" || fail "swiftclient failed: $out"
+    [ "$out" = "Hello, 10.9" ] || fail "swiftclient printed '$out', not 'Hello, 10.9'"
   else
-    echo "skipped: running app, modapp and swiftapp: this host does not run x86_64 code with a runtime at $RUN_LIB"
+    echo "skipped: running app, modapp, swiftapp and swiftclient: this host does not run x86_64 code with a runtime at $RUN_LIB"
   fi
 
   echo "-- incrementalHeader: one build after Greeter's generated header changes recompiles app against it ($B)"

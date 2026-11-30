@@ -1,5 +1,7 @@
 #import <Foundation/Foundation.h>
 #import "Greeter-Swift.h"
+// The same header as the framework's, as a caller that includes it from its framework writes it.
+#import <Greeter/Greeter-Swift.h>
 #include <stdio.h>
 
 int main(void) {

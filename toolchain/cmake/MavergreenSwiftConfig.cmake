@@ -20,10 +20,11 @@
 #     into anything.
 #   mavergreen_swift_executable(<target> SOURCES <swift>... [PARSE_AS_LIBRARY] [LINK <target>...])
 #     A Swift program; PARSE_AS_LIBRARY when its entry point is @main or @NSApplicationMain in a file
-#     not named main.swift.
+#     not named main.swift. In either, LINK links each target named, and a framework above among them is one
+#     the Swift can import.
 #   mavergreen_swift_link(<target> <framework-target>)
 #     An Objective-C or C target that calls a framework above: it includes the framework's Headers (the
-#     umbrella header and <M>-Swift.h) and gets the same rpaths.
+#     umbrella header and <M>-Swift.h, as "M-Swift.h" or <M/M-Swift.h>) and gets the same rpaths.
 include_guard(GLOBAL)
 
 if(NOT MavergreenSwift_PREFIX)
@@ -118,6 +119,26 @@ endif()
 # platform: swiftc already gives what it links the runtime's rpath, and ld64.lld warns on each duplicate,
 #           so a target swiftc links (a framework, a Swift program) gets only the second from here.
 
+# _mgs_link_swift(<target> <linked>...) -- a Swift target's LINK: it links each, and imports a framework of the
+# package's through its module map (mavergreen_swift_framework's <target>.imports).
+# platform: a Swift client finds a framework's Swift module through the -I CMake gives it, and the clang module under
+#           it only through -F; and Ninja compiles the client once the framework's Swift module is written, before
+#           the framework is linked and so complete, so -F names a framework that is complete from configuration on.
+function(_mgs_link_swift target)
+  if(NOT ARGN)
+    return()
+  endif()
+  target_link_libraries(${target} PRIVATE ${ARGN})
+  foreach(l IN LISTS ARGN)
+    if(TARGET ${l})
+      get_target_property(d ${l} _MAVERGREEN_SWIFT_IMPORTS)
+      if(d)
+        target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-F \"${d}\">")
+      endif()
+    endif()
+  endforeach()
+endfunction()
+
 function(mavergreen_swift_framework target)
   cmake_parse_arguments(PARSE_ARGV 1 _mgs "" "UMBRELLA_HEADER;MODULE_NAME;BRIDGING_HEADER" "SOURCES;LINK")
   if(_mgs_UNPARSED_ARGUMENTS)
@@ -136,9 +157,16 @@ function(mavergreen_swift_framework target)
   # resolve. Renaming it <M>.h would break both.
   get_filename_component(umbrella_name "${umbrella}" NAME)
   add_library(${target} SHARED ${_mgs_SOURCES} "${umbrella}")
-  set(modulemap "${CMAKE_CURRENT_BINARY_DIR}/${target}.modulemap/module.modulemap")
+  # The module map it ships, written into <M>.framework as its clients' Swift imports it while it is built (the
+  # framework itself is complete only once it is linked), with the umbrella header beside it as below.
+  # platform: clang, looking for a module no search path has, loads the module map of each subdirectory of an
+  #           include directory, the build directory among them; so no module map sits in one of its own.
+  set(imports "${CMAKE_CURRENT_BINARY_DIR}/${target}.imports")
+  set(modulemap "${imports}/${m}.framework/Modules/module.modulemap")
   set(body "framework module ${m} {\n  umbrella header \"${umbrella_name}\"\n  export *\n  module * { export * }\n")
   file(WRITE "${modulemap}" "${body}}\n")
+  file(MAKE_DIRECTORY "${imports}/${m}.framework/Headers")
+  file(CREATE_LINK "${umbrella}" "${imports}/${m}.framework/Headers/${umbrella_name}" SYMBOLIC)
   # The underlying module, as Swift imports it while the framework is built: <M>.framework with the module
   # map and the umbrella header (a link to the source, so its own includes resolve beside it).
   # platform: swiftc refuses -import-objc-header beside -import-underlying-module ("using bridging headers
@@ -187,10 +215,10 @@ function(mavergreen_swift_framework target)
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${private_header}" "${headers}/${m}-Swift.h"
     DEPENDS ${target} COMMENT "Copying ${m}-Swift.h into ${m}.framework" VERBATIM)
   add_custom_target(${target}_SwiftHeader ALL DEPENDS "${headers}/${m}-Swift.h")
-  if(_mgs_LINK)
-    target_link_libraries(${target} PRIVATE ${_mgs_LINK})
-  endif()
+  _mgs_link_swift(${target} ${_mgs_LINK})
   set_property(TARGET ${target} PROPERTY _MAVERGREEN_SWIFT_HEADERS "${headers}")
+  set_property(TARGET ${target} PROPERTY _MAVERGREEN_SWIFT_FRAMEWORKS "${outdir}")
+  set_property(TARGET ${target} PROPERTY _MAVERGREEN_SWIFT_IMPORTS "${imports}")
   set_property(TARGET ${target} PROPERTY _MAVERGREEN_SWIFT_HEADER "${headers}/${m}-Swift.h")
 endfunction()
 
@@ -204,9 +232,7 @@ function(mavergreen_swift_executable target)
     target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:Swift>:-parse-as-library>")
   endif()
   set_target_properties(${target} PROPERTIES BUILD_RPATH "@loader_path/../Frameworks" INSTALL_RPATH "@loader_path/../Frameworks")
-  if(_mgs_LINK)
-    target_link_libraries(${target} PRIVATE ${_mgs_LINK})
-  endif()
+  _mgs_link_swift(${target} ${_mgs_LINK})
 endfunction()
 
 function(mavergreen_swift_link target framework)
@@ -214,7 +240,10 @@ function(mavergreen_swift_link target framework)
   if(NOT headers)
     message(FATAL_ERROR "mavergreen_swift_link(${target} ${framework}): ${framework} is no mavergreen_swift_framework")
   endif()
+  # The framework's headers, by their own names ("M-Swift.h") and as the framework's (<M/M-Swift.h>).
+  get_target_property(frameworks ${framework} _MAVERGREEN_SWIFT_FRAMEWORKS)
   target_include_directories(${target} PRIVATE "${headers}")
+  target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:C,OBJC,CXX,OBJCXX>:SHELL:-F \"${frameworks}\">")
   target_link_libraries(${target} PRIVATE ${framework})
   # platform: Ninja orders a target's compiles after only the custom commands of what it links (not even
   #           add_dependencies changes that); as a source of this target, the framework's <M>-Swift.h, a
