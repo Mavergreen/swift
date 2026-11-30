@@ -35,7 +35,8 @@
 #   lib.sh's objc_caller_build, six ways, with CLANG22_PREFIX's clang: its library's swiftc call takes the header
 #   and install-name flags (and, with SWIFT_RUNTIME_PREFIX, the padding and rpath replacement), each variant's
 #   compile its -fobjc-arc, -fmodules and -x objective-c++ as named, and never -fno-cxx-modules or an
-#   OBJC_CALLER_NOTE (clang22's own clang.cfg turns C++ modules off), each link Cocoa and the
+#   OBJC_CALLER_NOTE (clang22's own clang.cfg turns C++ modules off, and a clang22 whose clang.cfg does not, one
+#   before 22.1.8-mavericks.28, is refused before any caller is built, naming the clang22 it needs), each link Cocoa and the
 #   rpaths @loader_path/. and the runtime's, an ObjC++ one as C++; each clang compile reads the SDK through a view
 #   (-isysroot <view>/sdk/MacOSX10.9.sdk -ivfsoverlay <view>/overlay.json): SDK_VIEW, which reaches the library's
 #   swiftc too, or without it the view SWIFTC applies of its own (the -sdk its -### names), the objcxx compiles'
@@ -65,6 +66,8 @@ mkdir -p "$T/c22/bin"
 printf '#!/bin/sh\necho "llvm $*" >> "%s/int-calls"\n' "$T" > "$T/c22/bin/llvm-install-name-tool"
 printf '#!/bin/sh\necho "named $*" >> "%s/int-calls"\n' "$T" > "$T/named-int"
 chmod +x "$T/fake-swiftc" "$T/bin/install_name_tool" "$T/c22/bin/llvm-install-name-tool" "$T/named-int"
+# The fake clang22's clang.cfg, as clang22 22.1.8-mavericks.28 and later write it: C++ modules off.
+printf '%s\n' --target=x86_64-apple-macos -fno-cxx-modules > "$T/c22/bin/clang.cfg"
 # Unless a case says otherwise, a Mac (a fake uname: the Linux cases put theirs first), so the cases read the
 # same on either host, and no clang22 (the box has one installed, at the default prefix).
 mkdir -p "$T/darwin"; printf '#!/bin/sh\necho Darwin\n' > "$T/darwin/uname"; chmod +x "$T/darwin/uname"
@@ -451,6 +454,23 @@ echo "-- tests/objc/: no clang22 fails the bundle, naming it"
 if ( unset SWIFT_RUNTIME_PREFIX SDK_VIEW; PATH="$T/bin:$PATH" CLANG22_PREFIX="$T/no-clang22" SWIFTC="$T/fake-swiftc" SELFTEST_SRC="$T/osrc" DIST="$T/dist" \
      sh "$REPO/make-selftest.sh" > /dev/null 2> "$T/err" ); then fail "made a bundle with ObjC callers and no clang22"; fi
 grep -q "$T/no-clang22/bin/clang" "$T/err" || fail "did not name the missing clang: $(cat "$T/err")"
+
+echo "-- tests/objc/: a clang22 whose clang.cfg leaves C++ modules on (before 22.1.8-mavericks.28) is refused before any"
+echo "   caller is built, naming the clang22 it needs; so is one with no clang.cfg"
+mkdir -p "$T/c22old/bin"
+printf '#!/bin/sh\necho "$*" >> "%s/cc-calls"\n' "$T" > "$T/c22old/bin/clang"; chmod +x "$T/c22old/bin/clang"
+printf '%s\n' --target=x86_64-apple-macos --mavergreen-own-libcxx > "$T/c22old/bin/clang.cfg"
+for cfg in old none; do
+  [ "$cfg" = old ] || rm "$T/c22old/bin/clang.cfg"
+  rm -f "$T/calls" "$T/cc-calls"
+  if ( unset SWIFT_RUNTIME_PREFIX SDK_VIEW; PATH="$T/bin:$PATH" CLANG22_PREFIX="$T/c22old" SWIFTC="$T/fake-swiftc" SELFTEST_SRC="$T/osrc" DIST="$T/dist" \
+       sh "$REPO/make-selftest.sh" > /dev/null 2> "$T/err" ); then fail "$cfg cfg: made a bundle with a clang22 that leaves C++ modules on"; fi
+  grep -q "clang22 22.1.8-mavericks.28 or newer, whose clang.cfg turns C++ modules off" "$T/err" \
+    || fail "$cfg cfg: did not name the clang22 the callers need: $(cat "$T/err")"
+  grep -q "$T/c22old/bin/clang" "$T/err" || fail "$cfg cfg: did not name the refused clang: $(cat "$T/err")"
+  [ ! -f "$T/cc-calls" ] || fail "$cfg cfg: compiled a caller before refusing the clang: $(cat "$T/cc-calls")"
+  if grep -q 'objc/hb/' "$T/calls" 2>/dev/null; then fail "$cfg cfg: built hb's library before refusing the clang: $(cat "$T/calls")"; fi
+done
 
 echo "-- tests/objc/: a caller that does not build fails the bundle, naming it"
 printf '#!/bin/sh\nexit 1\n' > "$T/c22/bin/clang"

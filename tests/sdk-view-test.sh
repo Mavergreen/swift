@@ -10,6 +10,10 @@
 #   one that lacks a header, maps it onto other bytes, or names a header outside AppKit.framework the other does
 #   not, is refused, naming the header, and so is an inner view that names none. With pins.env's Recaulk fetched,
 #   its swift-appkit profile names every recipe its swift-foundation profile does (by --print-stamp's ids).
+#   lib.sh's clang_cxx_modules_off accepts a clang (or a link to one) whose clang.cfg beside its real path passes
+#   -fno-cxx-modules, and refuses, naming clang22 22.1.8-mavericks.28 or newer, one whose clang.cfg does not (in a
+#   comment, or as a longer flag, does not count), a link into such a clang's directory, one with no clang.cfg, and
+#   no clang at all.
 #   Then, in a build root that has run step 5b: overlays/sdk-view (swift-foundation) and
 #   overlays/sdk-view-appkit (swift-appkit): the AppKit view is layered on the Foundation one; each view's
 #   stamp.json names its profile and pins.env's Recaulk; and, through the AppKit view and the overlays' laid-out API
@@ -17,8 +21,8 @@
 #   (NSView.AutoresizingMask.width, NSFontDescriptor.SymbolicTraits.monoSpace, NSWindow.StyleMask.resizable, ...),
 #   which the Foundation view, lacking those types, does not give, and NSApplication.shared is a class property; and
 #   with clang22 (CLANG22_PREFIX, else mavericks-clang-22's pkg), Objective-C++ that imports Cocoa compiles through
-#   the AppKit view, with and without modules, as make-selftest.sh's objcxx and objcxx-modules callers do. That part
-#   SKIPs (77) without such a build root.
+#   the AppKit view, with and without modules, as make-selftest.sh's objcxx and objcxx-modules callers do, and a
+#   clang22 whose clang.cfg leaves C++ modules on fails it. That part SKIPs (77) without such a build root.
 #   Env: MAVERICKS_BUILD_ROOT, SWIFT_WORK, CLANG22_PREFIX.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -91,6 +95,26 @@ rc=0; sdk_view_layered "$T/l/empty" "$T/l/outer" 2>/dev/null || rc=$?
 rc=0; sdk_view_layered "$T/l/none" "$T/l/outer" 2>/dev/null || rc=$?
 [ "$rc" -ne 0 ] || fail "accepted an inner view with no overlay.json"
 
+echo "-- clang_cxx_modules_off: a clang22 whose clang.cfg (beside its real path) passes -fno-cxx-modules, and no other"
+mkdir -p "$T/cm/new/bin" "$T/cm/old/bin" "$T/cm/bare/bin" "$T/cm/links"
+for d in new old bare; do printf '#!/bin/sh\nexit 0\n' > "$T/cm/$d/bin/clang"; chmod +x "$T/cm/$d/bin/clang"; done
+printf '%s\n' --target=x86_64-apple-macos -fno-cxx-modules > "$T/cm/new/bin/clang.cfg"
+printf '%s\n' --target=x86_64-apple-macos --mavergreen-own-libcxx > "$T/cm/old/bin/clang.cfg"   # before .28
+printf '%s\n' '# -fno-cxx-modules' -fno-cxx-modules-x > "$T/cm/bare/bin/clang.cfg"   # the flag only in a comment, or longer
+cp "$T/cm/new/bin/clang.cfg" "$T/cm/links/clang.cfg"
+ln -s "$T/cm/new/bin/clang" "$T/cm/links/to-new"; ln -s ../old/bin/clang "$T/cm/links/to-old"
+clang_cxx_modules_off "$T/cm/new/bin/clang" || fail "refused a clang22 whose clang.cfg turns C++ modules off"
+clang_cxx_modules_off "$T/cm/links/to-new" || fail "refused a link to a clang22 whose clang.cfg turns C++ modules off"
+for c in old/bin/clang bare/bin/clang links/to-old nowhere/bin/clang; do
+  rc=0; clang_cxx_modules_off "$T/cm/$c" 2> "$T/cmerr" || rc=$?
+  [ "$rc" -ne 0 ] || fail "accepted $c, whose clang.cfg leaves C++ modules on (or which is not there)"
+done
+clang_cxx_modules_off "$T/cm/old/bin/clang" 2> "$T/cmerr" || :
+grep -q 'clang22 22.1.8-mavericks.28 or newer, whose clang.cfg turns C++ modules off' "$T/cmerr" \
+  || fail "the refusal did not name the clang22 it needs: $(cat "$T/cmerr")"
+rm "$T/cm/old/bin/clang.cfg"
+if clang_cxx_modules_off "$T/cm/old/bin/clang" 2>/dev/null; then fail "accepted a clang with no clang.cfg"; fi
+
 echo "-- pins.env's Recaulk $RECAULK_VERSION: swift-appkit names every recipe swift-foundation does"
 RECAULK="$(sh "$REPO/fetch-recaulk.sh" 2>/dev/null)" && [ -x "$RECAULK/bin/recaulk-materialize" ] \
   || { echo "no Recaulk $RECAULK_VERSION with recaulk-materialize -- skipping"; exit 77; }
@@ -152,6 +176,7 @@ for c in ${CLANG22_PREFIX:+"$CLANG22_PREFIX"} /usr/local/mavergreen/clang22 /usr
   if [ -x "$c/bin/clang" ]; then OBJC="$c/bin/clang"; break; fi
 done
 [ -n "$OBJC" ] || { echo "no clang22 (CLANG22_PREFIX, or mavericks-clang-22's pkg) -- skipping"; exit 77; }
+clang_cxx_modules_off "$OBJC" || fail "the clang22 at $OBJC cannot check Objective-C++ with -fmodules (CLANG22_PREFIX)"
 cat > "$T/cocoa.mm" <<'OBJCXX'
 #import <Cocoa/Cocoa.h>
 #include <string>

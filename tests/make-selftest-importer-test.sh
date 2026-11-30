@@ -102,6 +102,7 @@ mkdir -p "$T/osrc/objc/hb" "$T/c22/bin"
 printf '%s\n' 'import Foundation' > "$T/osrc/objc/hb/Lib.swift"; printf '%s\n' 'int main(void){return 0;}' > "$T/osrc/objc/hb/main.m"
 printf '#!/bin/sh\nprintf "<%%s>" "$@" >> "%s/cc-argv"; echo >> "%s/cc-argv"\nwhile [ $# -gt 0 ]; do case "$1" in -o) : > "$2"; chmod +x "$2"; shift 2;; *) shift;; esac; done\n' "$T" "$T" > "$T/c22/bin/clang"
 chmod +x "$T/c22/bin/clang"
+printf '%s\n' -fno-cxx-modules > "$T/c22/bin/clang.cfg"   # clang22 .28 and later's: C++ modules off
 objc_views() {  # objc_views <view of the library and of every variant's compile>
   [ "$(grep -c -- '<-module-name><hb>' "$T/argv")" = 6 ] || fail "hb's library was not built once per variant: $(cat "$T/argv")"
   grep -- '<-module-name><hb>' "$T/argv" > "$T/hb-argv"

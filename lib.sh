@@ -724,6 +724,25 @@ selftest_corpus_without_view() {
   printf '%s\n' "$_cv_left"
 }
 
+# clang_cxx_modules_off <clang> -- succeeds when the clang.cfg <clang> reads, beside its real path (as clang finds
+# its default config), passes -fno-cxx-modules, as clang22 22.1.8-mavericks.28 and later do; otherwise fails,
+# saying that Objective-C++ with -fmodules needs that clang22.
+# platform: a clang22 before .28 leaves C++ modules on, and with the 10.9 SDK an Objective-C++ unit built with
+#           -fmodules meets a module cycle, Darwin -> std_string_h -> Darwin; 10.9's readlink has no -f, so a
+#           linked clang is resolved by hand.
+clang_cxx_modules_off() {
+  _cm_c="$1"
+  [ -x "$_cm_c" ] || { echo "clang_cxx_modules_off: no clang at $1" >&2; return 1; }
+  while [ -L "$_cm_c" ]; do
+    _cm_l="$(readlink "$_cm_c")"; case "$_cm_l" in /*) _cm_c="$_cm_l" ;; *) _cm_c="$(dirname "$_cm_c")/$_cm_l" ;; esac
+  done
+  _cm_cfg="$(CDPATH='' cd -P -- "$(dirname "$_cm_c")" && pwd -P)/clang.cfg" || return 1
+  grep -qx -- '-fno-cxx-modules' "$_cm_cfg" 2>/dev/null || {
+    echo "$1 reads no -fno-cxx-modules from $_cm_cfg: Objective-C++ with -fmodules needs clang22 22.1.8-mavericks.28 or newer, whose clang.cfg turns C++ modules off" >&2
+    return 1
+  }
+}
+
 # objc_caller_build <swiftc> <clang> <dir> <out-dir> <variant> -- builds an Objective-C program that calls a Swift
 # library through the header swiftc generates for it: <dir>'s *.swift into <out-dir>/lib<Dir>.dylib (install name
 # @rpath/lib<Dir>.dylib) and <out-dir>/include/<Dir>/<Dir>-Swift.h, module <Dir> (<dir>'s name), with <swiftc>'s
@@ -738,7 +757,7 @@ selftest_corpus_without_view() {
 # platform: clang22's own clang.cfg passes -fno-cxx-modules, as Xcode 5's clang did for the 10.9 SDK, so C++
 #           modules are off in every C++ and Objective-C++ unit: the driver drops -fmodules there, @import is
 #           refused and #import stays textual. objcxx-modules is ObjC++ with -fmodules all the same, which must
-#           build and run as objcxx does.
+#           build and run as objcxx does; a caller holds <clang> to that first (clang_cxx_modules_off).
 # platform: 10.9's dyld expands @loader_path in an LC_RPATH only as a prefix, "@loader_path/": a bare @loader_path
 #           rpath stays literal, and the library beside the program was "image not found".
 objc_caller_build() {

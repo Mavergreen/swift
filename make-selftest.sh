@@ -71,7 +71,8 @@
 #          it calls through the header swiftc generates, its *.swift: lib.sh's objc_caller_build builds both with the
 #          mode's swiftc and mavericks-clang-22's clang, main.m six ways (mrc, arc, mrc-modules, arc-modules, objcxx,
 #          objcxx-modules: ObjC++ with -fmodules, whose C++ modules clang22's own clang.cfg turns off, as lib.sh
-#          says), into bin/objc_<dir>-<variant>, beside
+#          says, so a clang22 whose clang.cfg does not, one before 22.1.8-mavericks.28, is refused before any
+#          caller is built), into bin/objc_<dir>-<variant>, beside
 #          bin/lib<dir>.dylib, which they find by @loader_path/.
 #          (run-selftest.sh runs no bin/*.dylib). The clang is CLANG22_PREFIX's bin/clang; unset, SWIFTC= mode's is
 #          /usr/local/mavergreen/clang22's, the default mode's fetch-clang22.sh's. The default mode's clang reads its
@@ -364,6 +365,9 @@ for d in "${SELFTEST_SRC:-$REPO/tests}"/objc/*/; do
     OBJC_CLANG="$(sh "$REPO/fetch-clang22.sh")/bin/clang" || { echo "make-selftest: fetch-clang22.sh failed" >&2; exit 1; }
   fi
   [ -x "$OBJC_CLANG" ] || { echo "make-selftest: no clang22 at $OBJC_CLANG to build the Objective-C callers (CLANG22_PREFIX)" >&2; exit 1; }
+  # platform: the objcxx-modules callers need a clang22 whose own clang.cfg turns C++ modules off (lib.sh's
+  #           objc_caller_build); an older one installed (SWIFTC= mode's default) is refused, never let fail later.
+  clang_cxx_modules_off "$OBJC_CLANG" || { echo "make-selftest: the clang22 at $OBJC_CLANG cannot build the Objective-C++ callers (CLANG22_PREFIX)" >&2; exit 1; }
   if [ -z "${OBJD:-}" ]; then
     OBJD="$(mktemp -d "${TMPDIR:-/tmp}/make-selftest-objc.XXXXXX")"; trap 'rm -rf "$OBJD" ${VFSD:+"$VFSD"} ${CVD:+"$CVD"}' EXIT
   fi
