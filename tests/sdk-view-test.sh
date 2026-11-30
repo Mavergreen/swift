@@ -162,8 +162,8 @@ int main() {
   return [image isTemplate] && !s.empty() ? 0 : 1;
 }
 OBJCXX
-# platform: the objcxx-modules caller is built with -fno-cxx-modules (make-selftest.sh's usage), so this is too.
-for m in "" "-fmodules -fno-cxx-modules -fmodules-cache-path=$T/objcxx-mc"; do
+# platform: as make-selftest.sh's objcxx-modules caller, -fmodules alone: clang22's own clang.cfg turns C++ modules off.
+for m in "" "-fmodules -fmodules-cache-path=$T/objcxx-mc"; do
   # shellcheck disable=SC2086  # $m's words are space-free
   "$OBJC" -x objective-c++ -fsyntax-only -target x86_64-apple-macos10.9 -isysroot "$AV/sdk/MacOSX10.9.sdk" \
     -ivfsoverlay "$AV/overlay.json" $m "$T/cocoa.mm" > "$T/objcxx.log" 2>&1 \

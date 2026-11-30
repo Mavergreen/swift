@@ -144,9 +144,9 @@ SDK whatever `SDKROOT` says when you build.
 - `mavergreen_swift_link(<target> <framework>)` lets an Objective-C or C target include the framework's
   headers and link it, with the same rpaths.
 
-`find_package(MavergreenSwift 6.4)` asks for at least that Swift version. Objective-C++ that imports a
-generated header with `-fmodules` doesn't build against the 10.9 SDK with clang 22 yet, because of a module
-cycle between `Darwin` and libc++'s `string.h`. Compile it with `-fno-cxx-modules`.
+`find_package(MavergreenSwift 6.4)` asks for at least that Swift version. Objective-C++ can import a
+generated header with or without `-fmodules`: clang 22 turns C++ modules off by its own configuration, as
+Xcode 5's clang did, so `#import` stays textual there.
 
 ### From post-Mavericks-pre-Silicon
 

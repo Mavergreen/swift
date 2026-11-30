@@ -24,9 +24,6 @@
 #   mavergreen_swift_link(<target> <framework-target>)
 #     An Objective-C or C target that calls a framework above: it includes the framework's Headers (the
 #     umbrella header and <M>-Swift.h) and gets the same rpaths.
-#
-# Objective-C++ that imports a generated header with -fmodules does not build with clang 22 against the
-# 10.9 SDK (a module cycle between Darwin and libc++'s string.h); compile it with -fno-cxx-modules.
 include_guard(GLOBAL)
 
 if(NOT MavergreenSwift_PREFIX)

@@ -34,8 +34,8 @@
 #   view (as above), the other layers still without it. Each objc/<dir>/ beside the tests is built by
 #   lib.sh's objc_caller_build, six ways, with CLANG22_PREFIX's clang: its library's swiftc call takes the header
 #   and install-name flags (and, with SWIFT_RUNTIME_PREFIX, the padding and rpath replacement), each variant's
-#   compile its -fobjc-arc, -fmodules, -x objective-c++ and -fno-cxx-modules (with the OBJC_CALLER_NOTE the
-#   caller prints, saying so) as named, each link Cocoa and the
+#   compile its -fobjc-arc, -fmodules and -x objective-c++ as named, and never -fno-cxx-modules or an
+#   OBJC_CALLER_NOTE (clang22's own clang.cfg turns C++ modules off), each link Cocoa and the
 #   rpaths @loader_path/. and the runtime's, an ObjC++ one as C++; each clang compile reads the SDK through a view
 #   (-isysroot <view>/sdk/MacOSX10.9.sdk -ivfsoverlay <view>/overlay.json): SDK_VIEW, which reaches the library's
 #   swiftc too, or without it the view SWIFTC applies of its own (the -sdk its -### names), the objcxx compiles'
@@ -390,10 +390,8 @@ objc_checks() {
     [ "$(printf '%s\n' "$c" | grep -c -- '-fobjc-arc')" = "$want" ] || fail "$v: -fobjc-arc is wrong: $c"
     case "$v" in *-modules) want=1 ;; *) want=0 ;; esac
     [ "$(printf '%s\n' "$c" | grep -c -- '-fmodules -fmodules-cache-path=')" = "$want" ] || fail "$v: -fmodules is wrong: $c"
-    case "$v" in objcxx-modules) want=1 ;; *) want=0 ;; esac
-    [ "$(printf '%s\n' "$c" | grep -c -- '-fno-cxx-modules')" = "$want" ] || fail "$v: -fno-cxx-modules is wrong: $c"
-    [ "$(printf '%s\n' "$c" | grep -c -- '-DOBJC_CALLER_NOTE="objcxx-modules: built without C++ modules until clang22.s Darwin module cycle is fixed"')" = "$want" ] \
-      || fail "$v: the note that it is built without C++ modules is wrong: $c"
+    # clang22's own clang.cfg turns C++ modules off, so no variant adds that, or a note saying so.
+    if printf '%s\n' "$c" | grep -q -e '-fno-cxx-modules' -e 'OBJC_CALLER_NOTE'; then fail "$v: adds -fno-cxx-modules or OBJC_CALLER_NOTE: $c"; fi
     case "$v" in
       objcxx*) printf '%s\n' "$c" | grep -q -- "-x objective-c++ .*-c [^ ]*/main\.mm " || fail "$v is not ObjC++ from a main.mm: $c" ;;
       *) printf '%s\n' "$c" | grep -q -- "-c $T/osrc/objc/hb/main\.m " || fail "$v does not compile main.m as it is: $c"

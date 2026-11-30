@@ -19,8 +19,8 @@
 //           (kCGSessionUserIDKey == getuid()) and is on the console (kCGSessionOnConsoleKey). Without one it prints
 //           "skipped: subclassInObjC: drawRect: no window server session", which run-selftest.sh carries into the
 //           binary's PASS line.
-// Prints "objc_appkit_subclass: OK" (with OBJC_CALLER_NOTE, if defined, after it) and exits 0 when everything it
-// ran held; otherwise names each failed check and exits 1.
+// Prints "objc_appkit_subclass: OK" and exits 0 when everything it ran held; otherwise names each failed check and
+// exits 1.
 // platform: `expect`, as the 10.9 SDK's AssertMacros.h, which Cocoa includes, defines a `check` macro.
 #import <Cocoa/Cocoa.h>
 #import <appkit_subclass/appkit_subclass-Swift.h>
@@ -124,11 +124,7 @@ int main(void) {
     controllerLoadsView();
     subclassInObjC();
     if (failures != 0) return 1;
-#ifdef OBJC_CALLER_NOTE
-    printf("objc_appkit_subclass: OK (%s)\n", OBJC_CALLER_NOTE);
-#else
     printf("objc_appkit_subclass: OK\n");
-#endif
   }
   return 0;
 }
