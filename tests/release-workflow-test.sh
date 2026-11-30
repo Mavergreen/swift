@@ -322,6 +322,10 @@ linux() {
   grep -A3 'uses: actions/upload-artifact@' "$1" | sed -n 's/^ *name: \([^ ]*\).*/\1/p; s/^ *with: { *name: \([^,]*\),.*/\1/p' | sort > "$T/up"
   grep -qx swift-linux "$T/up" && grep -qx swift-cross "$T/up" && grep -qx swift-native "$T/up" || { echo "the run does not upload swift-linux, swift-cross and swift-native: $(tr '\n' ' ' < "$T/up")"; return 1; }
   [ -z "$(uniq -d "$T/up")" ] || { echo "two jobs upload the same artifact name: $(uniq -d "$T/up" | tr '\n' ' ')"; return 1; }
+  # build-cross hands on its staged toolchain before the smoke tests it, so a failure after the compile re-runs without compiling.
+  awk '/^  build-cross:$/ { j = 1; next } /^  [a-z-]+:$/ { j = 0 } j && /^          name: swift-cross-staged$/ { u = NR }
+       j && /^          rc=0; STAGE_HOST=arm64 sh tests\/toolchain-smoke-test\.sh/ { s = NR } END { exit !(u && s && u < s) }' "$1" \
+    || { echo "build-cross does not hand on its staged toolchain before the smoke tests it"; return 1; }
   awk '/^  collect:$/ { j = 1; next } /^  [a-z-]+:$/ { j = 0 } j' "$1" > "$T/cj"
   grep -qx '    needs: \[version, build, build-cross\]' "$T/cj" || { echo "collect does not need version, build and build-cross alone"; return 1; }
   if grep -q 'linux-runtime\|swift-linux\|equivalence' "$T/cj"; then echo "collect waits for, or reads, the Linux runtime: the release's path does not"; return 1; fi
@@ -359,6 +363,7 @@ lin_mutant "a comparison that fails on a difference" 's|\(sh scripts/equivalence
 lin_mutant "a comparison that blocks on build-equivalence.sh" 's|sh scripts/equivalence-warnings.sh |sh "$SHIPYARD_SCRIPTS/build-equivalence.sh" |'
 lin_mutant "a comparison with no Linux pkg" 's/name: swift-linux, path: linux-dist/name: swift-cross, path: linux-dist/'
 lin_mutant "a Linux build of another version" 's/^          VERSION_IN: \${{ needs.version.outputs.version }}$/          VERSION_IN: ""/'
+lin_mutant "build-cross hands on no staged toolchain before the smoke" '/^          name: swift-cross-staged$/d'
 lin_mutant "no gate for the Linux-built bundle" 's/^  vm-test-prebuilt:$/  vm-test-gone:/'
 lin_mutant "a publish that waits for the Linux-built bundle's gate" 's/^    needs: \[collect, scan, vm-test\]$/    needs: [collect, scan, vm-test, vm-test-prebuilt]/'
 lin_mutant "the Linux-built bundle's gate takes build-cross's pkgs" 's/^          prebuilt_artifact: swift-linux$/          prebuilt_artifact: swift-cross/'

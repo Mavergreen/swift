@@ -312,6 +312,18 @@ jobs:
           echo "$d"
           echo "digest=$d" >> "$GITHUB_OUTPUT"
 
+      # The staged toolchain is handed on before the steps that test it, so a failure after the compile is re-run on
+      # an Apple-silicon Mac from this artifact, without compiling again: unpack it into <build root>/swift/payload,
+      # then MAVERICKS_BUILD_ROOT=<build root> STAGE_HOST=arm64 sh tests/toolchain-smoke-test.sh. tar keeps its links.
+      - name: Hand on the staged cross toolchain before testing it
+        run: tar -czf "$RUNNER_TEMP/swift-cross-staged.tar.gz" -C "$SWIFT_BUILD/payload" toolchain-cross
+      - uses: actions/upload-artifact@v7
+        with:
+          name: swift-cross-staged
+          path: ${{ runner.temp }}/swift-cross-staged.tar.gz
+          retention-days: 3
+          compression-level: 0
+
       # The cross toolchain runs natively here, as the native one does on 10.9 in vm-test. A SKIP is a failure.
       - name: Cross toolchain smoke, native arm64 (the staged swiftc compiles and links; must not skip)
         run: |
