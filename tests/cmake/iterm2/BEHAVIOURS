@@ -1,0 +1,57 @@
+iTerm2's BetterFontPicker and SearchableComboListView on OS X 10.9
+
+iterm2_fixture is an Objective-C program that calls both frameworks through their generated headers,
+included as iTerm2's own Objective-C includes them (<BetterFontPicker/BetterFontPicker-Swift.h>,
+<SearchableComboListView/SearchableComboListView-Swift.h>). Both frameworks are built from iTerm2 v3.4.23's
+sources, with the patches in patches/; their nibs are the compiled ones iTerm2's own release ships.
+
+What a run on 10.9 exercises
+
+  fontListLoads   BFPMainViewController's system font-family list (BFPFontListDataSource) holds more than
+                  0 families, Helvetica among them.
+  fontFilter      filtering that list on "helv" leaves only families whose lowercased name holds "helv",
+                  Helvetica still among them (the filter lowercases with localizedLowercase).
+  pickerViews     a BFPCompositeView in fixed-pitch mode, as iTerm2's profile preferences set it, and a
+                  BFPMainViewController's view, loaded from MainViewController.nib, its table a
+                  BFPFontListTableView and its search field connected. With a window server session (this
+                  user's, on the console) both go into an offscreen window; without one that part is
+                  skipped, saying so.
+  comboModel      iTermSearchableComboViewItem and iTermSearchableComboViewGroup made from Objective-C, and
+                  an iTermSearchableComboView made from them, as iTerm2's key-action editor makes one, with
+                  nothing selected (tag -1).
+
+The build also checks that each class the two nibs name (a custom class, by its Objective-C name or a
+Swift class's mangled one) is a class the frameworks define, and that neither framework compiles the
+stale copies at the top of SearchableComboListView/.
+
+What a run on 10.9 does not exercise, and why
+
+  comboViews      -selectItemWithTag:, which loads SearchableComboView.nib. That nib archives
+                  SearchableComboVibrantVisualEffectView, a subclass of NSVisualEffectView, which is new in
+                  10.10: 10.9's AppKit has no such class, so the nib cannot load there. The check runs only
+                  where NSVisualEffectView exists, and otherwise says it was skipped. iTerm2's key-action
+                  editor calls -selectItemWithTag: right after making the combo, so on 10.9 it fails there.
+  comboFilter     the combo's list, given Alpha, Beta and Alphabet and the query "alp", keeping Alpha and
+                  Alphabet: the list is made by the same nib, so it is skipped with comboViews.
+  the vibrant background
+                  NSVisualEffectView (10.10). The class is linked weakly; on 10.9 the subclass is never made,
+                  and the list's background is set up only where the class exists.
+  opening the pickers
+                  willOpenMenu(_:with:), which AppKit sends from 10.11 on. On 10.9 nothing sends it.
+  table layout    viewDidLayout (10.10): AppKit does not send it on 10.9, so the overrides that lay out the
+                  tables are marked available from 10.10 and do not run.
+  first-responder setup
+                  viewWillAppear (10.10), likewise: the overrides that focus the search field do not run on
+                  10.9.
+  the panels' full-size content view
+                  .fullSizeContentView is new in 10.10; on 10.9 the panels are resizable windows without it.
+  the materials   NSVisualEffectView's .menu material is new in 10.11 and is set only from 10.11 on.
+  truncation      NSTextField's lineBreakMode is new in 10.10; the cells' own lineBreakMode, which 10.9 has,
+                  is set instead.
+  screen points   NSWindow's convertPoint(fromScreen:) is new in 10.12; the rectangle conversion 10.9 has is
+                  used instead, on every system.
+  images          NSImageView(image:) is new in 10.12; the image view is made with a frame and given the
+                  image.
+
+The demo programs, BetterFontPickerDemo and SearchableComboListViewDemo, are built as iTerm2's project
+builds them, to show they link, and are never run.

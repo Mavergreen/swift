@@ -50,7 +50,13 @@
 #   compiled. On Linux (a fake uname) the default mode without SWIFT_HOST_TOOLCHAIN is refused before
 #   anything is compiled, and SWIFTC= mode's rpath replacement is INSTALL_NAME_TOOL's or clang22's
 #   llvm-install-name-tool, never install_name_tool's from PATH: without either it is refused before anything
-#   is compiled. A fake compiler, a fake clang and fake install_name_tools record their calls.
+#   is compiled. Each cmake/<dir>/ beside the tests that holds a BEHAVIOURS file (the iTerm2 fixture; the module's
+#   sample, which has none, is left alone) is configured in SWIFTC= mode with shipyard-cmake -G Ninja, the toolchain
+#   prefix SWIFTC's link leads to as CMAKE_PREFIX_PATH, CLANG22_PREFIX's clang, the SDK of the toolchain's fetch_sdk.sh
+#   (with SDKSettings.json), 10.9 and x86_64, then built and installed into the bundle: bin/iterm2_fixture and both
+#   frameworks beside it, each binary (no link, no resource) with the staged runtime's rpath; SELFTEST_CMAKE_BUILD
+#   keeps the build directory. Without shipyard-cmake on PATH, and in the default mode, the fixtures are skipped,
+#   saying so. A fake compiler, a fake clang, a fake shipyard-cmake and fake install_name_tools record their calls.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -548,6 +554,79 @@ for v in mrc arc mrc-modules arc-modules objcxx objcxx-modules; do
   grep -qxF "built: objc_kit-$v" "$T/out" || fail "SWIFTC= mode with SDK_VIEW did not build objc_kit-$v: $(cat "$T/out")"
 done
 no_view_skip "$T/out" "SWIFTC= mode with SDK_VIEW left something out"
+
+echo "-- tests/cmake/<dir>/ with a BEHAVIOURS file: configured, built and installed through shipyard-cmake, its programs and"
+echo "   frameworks in bin/; tests/cmake/sample (no BEHAVIOURS) is not built; the default mode skips them, saying so"
+mkdir -p "$T/msrc/cmake" "$T/tc/bin" "$T/tc/share/cmake/MavergreenSwift" "$T/tc/libexec/mavergreen-swift" "$T/inst/bin" "$T/cm/bin"
+cp "$T/src/zz_flags_test.swift" "$T/msrc/"
+cp -R "$REPO/tests/cmake/iterm2" "$REPO/tests/cmake/sample" "$T/msrc/cmake/"
+# A toolchain prefix: its swiftc, reached through a link as the installed one is, and its CMake package and fetch_sdk.sh.
+cp "$T/fake-swiftc" "$T/tc/bin/swiftc"; ln -s ../../tc/bin/swiftc "$T/inst/bin/swiftc"
+: > "$T/tc/share/cmake/MavergreenSwift/MavergreenSwiftConfig.cmake"
+mkdir -p "$T/fsdk/MacOSX10.9.sdk"
+printf '#!/bin/sh\necho "fetch_sdk MAVERICKS_SDK_SETTINGS_JSON=$MAVERICKS_SDK_SETTINGS_JSON $*" >> "%s/cmake-calls"\necho "%s/fsdk/MacOSX10.9.sdk"\n' "$T" "$T" \
+  > "$T/tc/libexec/mavergreen-swift/fetch_sdk.sh"
+# shipyard-cmake: logs each call; --install writes what the iTerm2 fixture installs (a program, two frameworks) under
+# --prefix, and the build directory's install_manifest.txt, as cmake does.
+cat > "$T/cm/bin/shipyard-cmake" <<EOF2
+#!/bin/sh
+echo "\$*" >> "$T/cmake-calls"
+[ "\$1" = --install ] || exit 0
+bd="\$2"; p="\$4"; m="\$bd/install_manifest.txt"; mkdir -p "\$p/bin"; : > "\$m"
+printf '#!/bin/sh\n' > "\$p/bin/iterm2_fixture"; chmod +x "\$p/bin/iterm2_fixture"; echo "\$p/bin/iterm2_fixture" >> "\$m"
+for f in BetterFontPicker SearchableComboListView; do
+  v="\$p/bin/\$f.framework/Versions/A"; mkdir -p "\$v/Resources"
+  printf x > "\$v/\$f"; chmod +x "\$v/\$f"; echo "\$v/\$f" >> "\$m"
+  printf x > "\$v/Resources/Info.plist"; echo "\$v/Resources/Info.plist" >> "\$m"
+  ln -s A "\$p/bin/\$f.framework/Versions/Current"; ln -s Versions/Current/\$f "\$p/bin/\$f.framework/\$f"; echo "\$p/bin/\$f.framework/\$f" >> "\$m"
+done
+EOF2
+printf '#!/bin/sh\nexit 0\n' > "$T/cm/bin/ninja"; chmod +x "$T/cm/bin/shipyard-cmake" "$T/cm/bin/ninja"
+rm -f "$T/cmake-calls" "$T/int-calls"
+tarball="$( PATH="$T/cm/bin:$T/bin:$PATH" CLANG22_PREFIX="$T/c22" SWIFTC="$T/inst/bin/swiftc" SWIFT_RUNTIME_PREFIX="$P" \
+  SELFTEST_SRC="$T/msrc" DIST="$T/dist" sh "$REPO/make-selftest.sh" 2> "$T/out" | tail -1)" || fail "SWIFTC= mode with a cmake fixture failed: $(cat "$T/out")"
+[ -f "$tarball" ] || fail "no tarball with a cmake fixture: $(cat "$T/out")"
+c="$(grep -- '^-G Ninja ' "$T/cmake-calls" || :)"
+[ "$(printf '%s\n' "$c" | grep -c .)" = 1 ] || fail "not one configure (the sample has no BEHAVIOURS): $(cat "$T/cmake-calls")"
+# The prefix the link leads to, as cd ... && pwd spells it.
+tcp="$(cd "$T/tc" && pwd)"
+for want in "-S $T/msrc/cmake/iterm2 " "-DCMAKE_PREFIX_PATH=$tcp " "-DCMAKE_C_COMPILER=$T/c22/bin/clang " \
+            "-DCMAKE_OBJC_COMPILER=$T/c22/bin/clang " "-DCMAKE_OSX_SYSROOT=$T/fsdk/MacOSX10.9.sdk " \
+            "-DCMAKE_OSX_DEPLOYMENT_TARGET=10.9 " "-DCMAKE_OSX_ARCHITECTURES=x86_64"; do
+  case "$c " in *"$want"*) ;; *) fail "the configure lacks '$want': $c" ;; esac
+done
+grep -qx 'fetch_sdk MAVERICKS_SDK_SETTINGS_JSON=1 ' "$T/cmake-calls" || fail "the SDK is not the toolchain's fetch_sdk.sh's with SDKSettings.json: $(cat "$T/cmake-calls")"
+bd="$(printf '%s\n' "$c" | sed 's/.* -B \([^ ]*\) .*/\1/')"
+grep -qx -- "--build $bd" "$T/cmake-calls" || fail "no build of $bd: $(cat "$T/cmake-calls")"
+grep -qx -- "--install $bd --prefix $T/dist/swift-runtime-selftest" "$T/cmake-calls" || fail "no install into the bundle: $(cat "$T/cmake-calls")"
+[ ! -d "$bd" ] || fail "the build directory $bd was left behind"
+for f in bin/iterm2_fixture bin/BetterFontPicker.framework/Versions/A/BetterFontPicker \
+         bin/SearchableComboListView.framework/Versions/A/SearchableComboListView; do
+  tar -tzf "$tarball" | grep -q "swift-runtime-selftest/$f\$" || fail "the bundle lacks $f: $(tar -tzf "$tarball")"
+  grep -qx -- "llvm -rpath /usr/local/mavergreen/swift-runtime/lib/swift $P/lib/swift $T/dist/swift-runtime-selftest/$f" "$T/int-calls" \
+    || fail "no rpath replacement for $f: $(cat "$T/int-calls")"
+done
+if grep -q -e 'Info\.plist' -e 'framework/BetterFontPicker$' "$T/int-calls"; then fail "rewrote a non-binary or a link: $(cat "$T/int-calls")"; fi
+grep -qxF 'built: cmake fixture iterm2' "$T/out" || fail "did not say it built the fixture: $(cat "$T/out")"
+
+echo "-- tests/cmake/: SELFTEST_CMAKE_BUILD keeps the build directory; without shipyard-cmake or ninja, or in the default mode,"
+echo "   the fixtures are skipped, saying so"
+rm -f "$T/cmake-calls"
+( unset SWIFT_RUNTIME_PREFIX; PATH="$T/cm/bin:$T/bin:$PATH" CLANG22_PREFIX="$T/c22" SWIFTC="$T/inst/bin/swiftc" SELFTEST_CMAKE_BUILD="$T/keep" \
+  SELFTEST_SRC="$T/msrc" DIST="$T/dist" sh "$REPO/make-selftest.sh" ) > "$T/out" 2>&1 || fail "SELFTEST_CMAKE_BUILD failed: $(cat "$T/out")"
+grep -q -- "-B $T/keep/iterm2 " "$T/cmake-calls" && [ -f "$T/keep/iterm2/install_manifest.txt" ] \
+  || fail "the build directory is not $T/keep/iterm2, kept: $(cat "$T/cmake-calls")"
+rm -f "$T/cmake-calls"
+( unset SWIFT_RUNTIME_PREFIX; PATH="$T/darwin:$T/bin:/usr/bin:/bin" CLANG22_PREFIX="$T/c22" SWIFTC="$T/inst/bin/swiftc" \
+  SELFTEST_SRC="$T/msrc" DIST="$T/dist" sh "$REPO/make-selftest.sh" ) > "$T/out" 2>&1 || fail "SWIFTC= mode without shipyard-cmake failed: $(cat "$T/out")"
+grep -qxF 'skipped: cmake fixtures need shipyard-cmake and ninja on PATH' "$T/out" || fail "did not say why the fixtures were skipped: $(cat "$T/out")"
+[ ! -f "$T/cmake-calls" ] || fail "ran shipyard-cmake: $(cat "$T/cmake-calls")"
+# The default mode, with SWIFT_HOST_TOOLCHAIN's compiler (above).
+( unset SWIFT_RUNTIME_PREFIX SWIFTC TC; PATH="$T/cm/bin:$T/bin:$PATH" CLANG22_PREFIX="$T/c22" SWIFT_HOST_TOOLCHAIN="$T/htc" \
+  SWIFT_WORK="$T/work" SHIPYARD_SCRIPTS="$T/shipyard" SELFTEST_SRC="$T/msrc" DIST="$T/dist" sh "$REPO/make-selftest.sh" ) > "$T/out" 2>&1 \
+  || fail "the default mode failed with a cmake fixture: $(cat "$T/out")"
+grep -qxF 'skipped: cmake fixtures need an installed or staged toolchain' "$T/out" || fail "the default mode did not skip the fixtures, saying so: $(cat "$T/out")"
+[ ! -f "$T/cmake-calls" ] || fail "the default mode ran shipyard-cmake: $(cat "$T/cmake-calls")"
 
 # lib.sh's selftest_corpus_without_view: the tests SDK_VIEW applies to in SWIFTC= mode: every test but those whose leading comment lines hold
 # `// selftest: needs the SDK view`, whose names it prints, sorted; a marker past the leading comments is no marker.

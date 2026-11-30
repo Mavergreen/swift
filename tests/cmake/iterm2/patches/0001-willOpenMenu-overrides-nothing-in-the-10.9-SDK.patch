@@ -1,0 +1,26 @@
+--- a/BetterFontPicker/BetterFontPicker/Affordance.swift
++++ b/BetterFontPicker/BetterFontPicker/Affordance.swift
+@@ -91,7 +91,9 @@ public class Affordance : NSPopUpButton, MainViewControllerDelegate {
+         }
+     }
+     
+-    override public func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
++    // Mavericks: NSView's -willOpenMenu:withEvent: is new in 10.11, so the 10.9 SDK has nothing to override; the
++    // method keeps its Objective-C selector, which AppKit sends from 10.11 on.
++    @objc(willOpenMenu:withEvent:) public func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+         menu.cancelTrackingWithoutAnimation()
+         showPicker()
+     }
+--- a/SearchableComboListView/SearchableComboView/SearchableComboView.swift
++++ b/SearchableComboListView/SearchableComboView/SearchableComboView.swift
+@@ -140,7 +140,9 @@ public class SearchableComboView: NSPopUpButton {
+         return listViewController.tableViewController?.selectedTag ?? -1
+     }
+ 
+-    override public func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
++    // Mavericks: NSView's -willOpenMenu:withEvent: is new in 10.11, so the 10.9 SDK has nothing to override; the
++    // method keeps its Objective-C selector, which AppKit sends from 10.11 on.
++    @objc(willOpenMenu:withEvent:) public func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+         menu.cancelTrackingWithoutAnimation()
+         showPanel()
+     }

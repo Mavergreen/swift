@@ -1,0 +1,15 @@
+--- !tapi-tbd
+# AppKit's NSVisualEffectView, which the 10.9 SDK's AppKit does not export (see CMakeLists.txt): linked before that
+# AppKit, under its install name and versions, so a reference to the class is a weak import from AppKit.
+# platform: ld64.lld writes one load command for the libraries that share an install name, weak when the first of
+#           them has only weak references; NSView, which SearchableComboListView references strongly, keeps AppKit's
+#           load command strong (it is AppKit's on 10.9 as on later systems).
+tbd-version:           4
+targets:               [ x86_64-macos ]
+install-name:          '/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit'
+current-version:       1249
+compatibility-version: 45
+exports:
+  - targets:           [ x86_64-macos ]
+    objc-classes:      [ NSView, NSVisualEffectView ]
+...

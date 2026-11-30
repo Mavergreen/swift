@@ -1,0 +1,26 @@
+--- a/SearchableComboListView/SearchableComboView/SearchableComboTableView.swift
++++ b/SearchableComboListView/SearchableComboView/SearchableComboTableView.swift
+@@ -36,7 +36,8 @@ class SearchableComboTableView: NSTableView, MouseObservingTableView {
+         if usingKeyboardSelection {
+             return true
+         }
+-        let point = window.convertPoint(fromScreen: NSEvent.mouseLocation)
++        // Mavericks: -convertPointFromScreen: is new in 10.12, so the point converts as a rect, as before it.
++        let point = window.convertFromScreen(NSRect(origin: NSEvent.mouseLocation, size: .zero)).origin
+         return selectableRowAt(point) >= 0
+     }
+ 
+--- a/SearchableComboListView/SearchableComboView/SearchableComboTableViewController.swift
++++ b/SearchableComboListView/SearchableComboView/SearchableComboTableViewController.swift
+@@ -29,8 +29,9 @@ fileprivate class RowView: NSTableRowView {
+             return false
+         }
+         let mouseLocationInScreenCoords = NSEvent.mouseLocation
+-        let mouseLocationInWindowCoords = window.convertPoint(
+-            fromScreen: mouseLocationInScreenCoords)
++        // Mavericks: -convertPointFromScreen: is new in 10.12, so the point converts as a rect, as before it.
++        let mouseLocationInWindowCoords = window.convertFromScreen(
++            NSRect(origin: mouseLocationInScreenCoords, size: .zero)).origin
+         let myFrameInWindowCoords = convert(bounds, to: nil)
+ 
+         return myFrameInWindowCoords.contains(mouseLocationInWindowCoords)

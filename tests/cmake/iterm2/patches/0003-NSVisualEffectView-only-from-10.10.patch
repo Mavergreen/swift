@@ -1,0 +1,40 @@
+--- a/SearchableComboListView/SearchableComboView/SearchableComboListViewController.swift
++++ b/SearchableComboListView/SearchableComboView/SearchableComboListViewController.swift
+@@ -20,7 +20,9 @@ class SearchableComboListViewController: NSViewController {
+     @objc(delegate) @IBOutlet public weak var delegate: SearchableComboListViewControllerDelegate?
+     @IBOutlet public weak var tableView: SearchableComboTableView!
+     @IBOutlet public weak var searchField: NSSearchField!
+-    @IBOutlet public weak var visualEffectView: NSVisualEffectView!
++    // Mavericks: an NSVisualEffectView from 10.10 on; 10.9 has none, and a stored property cannot be marked
++    // @available, so the outlet is the NSView it is.
++    @IBOutlet public weak var visualEffectView: NSView!
+     private var closeOnSelect = true
+     public var tableViewController: SearchableComboTableViewController?
+     let groups: [SearchableComboViewGroup]
+@@ -68,9 +70,13 @@ class SearchableComboListViewController: NSViewController {
+     public override func awakeFromNib() {
+         tableViewController = SearchableComboTableViewController(tableView: tableView, groups: groups)
+         tableViewController?.delegate = self
+-        visualEffectView.blendingMode = .behindWindow;
+-        visualEffectView.material = .menu;
+-        visualEffectView.state = .active;
++        if #available(macOS 10.10, *), let visualEffectView = visualEffectView as? NSVisualEffectView {
++            visualEffectView.blendingMode = .behindWindow;
++            if #available(macOS 10.11, *) {
++                visualEffectView.material = .menu;
++            }
++            visualEffectView.state = .active;
++        }
+     }
+ 
+     func item(withTag tag: Int) -> SearchableComboViewItem? {
+--- a/SearchableComboListView/SearchableComboView/SearchableComboVibrantVisualEffectView.swift
++++ b/SearchableComboListView/SearchableComboView/SearchableComboVibrantVisualEffectView.swift
+@@ -8,5 +8,7 @@
+ 
+ import AppKit
+ 
++// Mavericks: NSVisualEffectView is new in 10.10.
++@available(macOS 10.10, *)
+ class SearchableComboVibrantVisualEffectView: NSVisualEffectView {
+ }

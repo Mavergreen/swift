@@ -1,0 +1,30 @@
+--- a/BetterFontPicker/BetterFontPicker/Affordance.swift
++++ b/BetterFontPicker/BetterFontPicker/Affordance.swift
+@@ -48,7 +48,11 @@ public class Affordance : NSPopUpButton, MainViewControllerDelegate {
+                 return internalPanel
+             }
+             let newPanel = FontPickerPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
+-                                           styleMask: [.resizable, .fullSizeContentView],
++                                           styleMask: { () -> NSWindow.StyleMask in
++                                               // Mavericks: a full-size content view is new in 10.10; 10.9 has the resizable panel alone.
++                                               if #available(macOS 10.10, *) { return [.resizable, .fullSizeContentView] }
++                                               return [.resizable]
++                                           }(),
+                                            backing: .buffered,
+                                            defer: true)
+             newPanel.hidesOnDeactivate = false
+--- a/SearchableComboListView/SearchableComboView/SearchableComboView.swift
++++ b/SearchableComboListView/SearchableComboView/SearchableComboView.swift
+@@ -83,7 +83,11 @@ public class SearchableComboView: NSPopUpButton {
+                 return internalPanel
+             }
+             let newPanel = Panel(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
+-                                 styleMask: [.resizable, .fullSizeContentView],
++                                 styleMask: { () -> NSWindow.StyleMask in
++                                     // Mavericks: a full-size content view is new in 10.10; 10.9 has the resizable panel alone.
++                                     if #available(macOS 10.10, *) { return [.resizable, .fullSizeContentView] }
++                                     return [.resizable]
++                                 }(),
+                                  backing: .buffered,
+                                  defer: true)
+             newPanel.hidesOnDeactivate = false

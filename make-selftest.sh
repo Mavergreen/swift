@@ -87,6 +87,16 @@
 #          overlay.json; and the clang reads the SDK through it. Without SDK_VIEW, the clang reads the SDK through
 #          the view SWIFTC applies of its own (the one its -### names). Every variant, objcxx and objcxx-modules
 #          included, reads the same view as its library's swiftc.
+#          Each tests/cmake/<dir>/ (under SELFTEST_SRC's dir) that holds a BEHAVIOURS file is a CMake project built
+#          through the toolchain's CMake module (MavergreenSwift), SWIFTC= mode only: configured with
+#          `shipyard-cmake -G Ninja -DCMAKE_PREFIX_PATH=<toolchain prefix>` (SWIFT_TOOLCHAIN_PREFIX, else the
+#          prefix SWIFTC is in, its links followed), clang22's clang (picked as for the callers above), the SDK
+#          (SDKROOT, else the toolchain's fetch_sdk.sh's, with SDKSettings.json), 10.9 and x86_64; built; and
+#          installed into the bundle, its programs in bin/ and its frameworks beside them, each binary's rpath
+#          replaced as each test's is. SELFTEST_CMAKE_BUILD=<dir> keeps the build directories (<dir>/<name>), so a
+#          second run reuses a fixture's downloads. Without shipyard-cmake and ninja on PATH, or a toolchain with no
+#          share/cmake/MavergreenSwift, the fixtures are skipped, saying so; the default mode skips them too, with
+#          "skipped: cmake fixtures need an installed or staged toolchain".
 #          SELFTEST_SUPPORT=<dir> (scripts/stage-selftest-support.sh's layout, which build.sh stages as
 #          $SWIFT_BUILD/payload/selftest-support) adds upstream's own tests (spec: "Upstream tests"): each
 #          <dir>/upstream/<layer>/<path>.args, compiled from <path> (for a .gyb, gyb's output beside it) at
@@ -107,7 +117,8 @@
 #          Env: MAVERICKS_BUILD_ROOT, SWIFT_WORK, TC (toolchain usr/), SWIFT_HOST_TOOLCHAIN, DIST (output dir),
 #          RECAULK_IMPORTER, SDK_VIEW, APINOTES,
 #          SWIFT_RUNTIME_PREFIX, SWIFTC, INSTALL_NAME_TOOL, CLANG22_PREFIX, MAVERICKS_MODE, SDKROOT, SELFTEST_SRC (the dir whose
-#          *.swift and objc/*/ are the tests, default this repo's tests/), SELFTEST_SUPPORT.
+#          *.swift, objc/*/ and cmake/*/ are the tests, default this repo's tests/), SELFTEST_SUPPORT,
+#          SWIFT_TOOLCHAIN_PREFIX, SELFTEST_CMAKE_BUILD.
 set -eu
 REPO="$(cd "$(dirname "$0")" && pwd)"
 . "$REPO/lib.sh"    # -> $SWIFT_BUILD
@@ -407,6 +418,69 @@ for d in "${SELFTEST_SRC:-$REPO/tests}"/objc/*/; do
   done
   cp "$OBJD/$n/lib$n.dylib" "$B/bin/"
 done
+# Each tests/cmake/<dir>/ that holds a BEHAVIOURS file (a fixture; tests/cmake/sample is cmake-module-test.sh's) is a
+# CMake project built through the toolchain's CMake module, MavergreenSwift, and installed into the bundle: its
+# programs into bin/, its frameworks beside them (run-selftest.sh runs no bin/*.framework). SWIFTC= mode only.
+FIXTURES=""
+for d in "$CORPUS"/cmake/*/; do
+  [ -f "$d/BEHAVIOURS" ] && [ -f "$d/CMakeLists.txt" ] && FIXTURES="$FIXTURES ${d%/}"
+done
+if [ -n "$FIXTURES" ] && [ -z "${SWIFTC:-}" ]; then
+  echo "skipped: cmake fixtures need an installed or staged toolchain" >&2
+elif [ -n "$FIXTURES" ]; then
+  # The toolchain prefix: SWIFT_TOOLCHAIN_PREFIX, else the one SWIFTC is in (an installed one's bin/swiftc is a link
+  # into it), whose share/cmake/MavergreenSwift CMAKE_PREFIX_PATH finds.
+  # platform: 10.9 has no realpath and no readlink -f, so links are followed one at a time.
+  TCP="${SWIFT_TOOLCHAIN_PREFIX:-}"
+  if [ -z "$TCP" ]; then
+    _r="$SWIFTC"
+    while [ -L "$_r" ]; do
+      _l="$(readlink "$_r")"; case "$_l" in /*) _r="$_l" ;; *) _r="${_r%/*}/$_l" ;; esac
+    done
+    TCP="$(cd "${_r%/*}/.." && pwd)"
+  fi
+  if [ ! -f "$TCP/share/cmake/MavergreenSwift/MavergreenSwiftConfig.cmake" ]; then
+    echo "skipped: cmake fixtures: the toolchain at $TCP has no share/cmake/MavergreenSwift (SWIFT_TOOLCHAIN_PREFIX)" >&2
+  elif ! command -v shipyard-cmake >/dev/null 2>&1 || ! command -v ninja >/dev/null 2>&1; then
+    echo "skipped: cmake fixtures need shipyard-cmake and ninja on PATH" >&2
+  else
+    if [ -z "$OBJC_CLANG" ]; then
+      OBJC_CLANG="$(objc_clang22)/bin/clang" || { echo "make-selftest: no clang22 to build the cmake fixtures (above; CLANG22_PREFIX)" >&2; exit 1; }
+    fi
+    [ -x "$OBJC_CLANG" ] || { echo "make-selftest: no clang22 at $OBJC_CLANG to build the cmake fixtures (CLANG22_PREFIX)" >&2; exit 1; }
+    # The SDK: SDKROOT, else the toolchain's own fetch_sdk.sh's, with the SDKSettings.json swiftc records the SDK by.
+    FSDK="${SDKROOT:-}"
+    if [ -z "$FSDK" ]; then
+      FSDK="$(MAVERICKS_SDK_SETTINGS_JSON=1 sh "$TCP/libexec/mavergreen-swift/fetch_sdk.sh")" \
+        || { echo "make-selftest: no Mac OS X 10.9 SDK for the cmake fixtures (SDKROOT)" >&2; exit 1; }
+    fi
+    # SELFTEST_CMAKE_BUILD keeps each fixture's build directory, <dir>/<name>, so a second run reuses its downloads.
+    CMD="${SELFTEST_CMAKE_BUILD:-}"
+    if [ -z "$CMD" ]; then
+      CMD="$(mktemp -d "${TMPDIR:-/tmp}/make-selftest-cmake.XXXXXX")"
+      trap 'rm -rf "$CMD" ${OBJD:+"$OBJD"} ${VFSD:+"$VFSD"} ${CVD:+"$CVD"}' EXIT
+    fi
+    for d in $FIXTURES; do
+      n="${d##*/}"; bd="$CMD/$n"; mkdir -p "$bd"
+      shipyard-cmake -G Ninja -S "$d" -B "$bd" -DCMAKE_PREFIX_PATH="$TCP" \
+        -DCMAKE_C_COMPILER="$OBJC_CLANG" -DCMAKE_OBJC_COMPILER="$OBJC_CLANG" -DCMAKE_OSX_SYSROOT="$FSDK" \
+        -DCMAKE_OSX_DEPLOYMENT_TARGET=10.9 -DCMAKE_OSX_ARCHITECTURES=x86_64 >&2 \
+        || { echo "make-selftest: cmake fixture $n did not configure" >&2; exit 1; }
+      shipyard-cmake --build "$bd" >&2 || { echo "make-selftest: cmake fixture $n did not build" >&2; exit 1; }
+      shipyard-cmake --install "$bd" --prefix "$B" >&2 || { echo "make-selftest: cmake fixture $n did not install" >&2; exit 1; }
+      [ -s "$bd/install_manifest.txt" ] || { echo "make-selftest: cmake fixture $n installed nothing" >&2; exit 1; }
+      # Each program and framework binary it installed takes the staged runtime's rpath, as every test does.
+      if [ -n "${SWIFT_RUNTIME_PREFIX:-}" ]; then
+        while IFS= read -r f; do
+          [ -f "$f" ] && [ ! -L "$f" ] && [ -x "$f" ] || continue
+          "$INT" -rpath /usr/local/mavergreen/swift-runtime/lib/swift "$SWIFT_RUNTIME_PREFIX/lib/swift" "$f" >&2 \
+            || { echo "make-selftest: could not give $f the staged runtime's rpath" >&2; exit 1; }
+        done < "$bd/install_manifest.txt"
+      fi
+      echo "built: cmake fixture $n" >&2
+    done
+  fi
+fi
 [ -n "$(ls -A "$B/bin")" ] || { echo "make-selftest: nothing was built" >&2; exit 1; }
 if [ -n "${SELFTEST_SUPPORT:-}" ]; then
   mkdir -p "$B/upstream/bin" "$B/lib"; cp "$SELFTEST_SUPPORT"/lib/* "$B/lib/"

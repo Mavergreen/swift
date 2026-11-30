@@ -2,7 +2,7 @@
 # platform: macOS-only -- builds Mach-O fixtures with -dynamiclib and loads libgmalloc.dylib
 # usage: sh tests/selftest-gate-test.sh
 #   Exercises tests/run-selftest.sh against small C fixtures: a clean program, one that exits 1 (and, named
-#   bin/*.dylib, is not run),
+#   bin/*.dylib, or as a bin/*.framework's binary, is not run),
 #   one whose heap overrun only Guard Malloc catches, one that outlives SELFTEST_TIMEOUT, and
 #   a program that prints `skipped: <check>: <why>` lines and exits 0 passes, and its PASS line carries them;
 #   (--loads) programs that load the runtime's libswift*.dylib from the prefix or from elsewhere, or none (most
@@ -163,6 +163,12 @@ echo "-- a library beside the tests in bin/ (an ObjC caller's Swift dylib, mode 
 cp "$T/bad" "$T/libcaller.dylib"
 run "$(bundle ok libcaller.dylib)"; [ "$rc" = 0 ] || fail "bin/*.dylib was run: rc=$rc: $out"
 case "$out" in *libcaller*) fail "bin/*.dylib was named: $out" ;; *'passed=1  failed=0'*) ;; *) fail "bin/*.dylib: wrong count: $out" ;; esac
+
+echo "-- a framework beside the tests in bin/ (a CMake fixture's, its binary and links executable) is no test, and is not run"
+b="$(bundle ok)"; mkdir -p "$b/bin/Caller.framework/Versions/A"; cp "$T/bad" "$b/bin/Caller.framework/Versions/A/Caller"
+ln -s A "$b/bin/Caller.framework/Versions/Current"; ln -s Versions/Current/Caller "$b/bin/Caller.framework/Caller"
+run "$b"; [ "$rc" = 0 ] || fail "bin/*.framework was run: rc=$rc: $out"
+case "$out" in *Caller*) fail "bin/*.framework was named: $out" ;; *'passed=1  failed=0'*) ;; *) fail "bin/*.framework: wrong count: $out" ;; esac
 
 echo "-- a test that prints skipped: lines and exits 0 passes, and says what it skipped in its PASS line, in quick and gate mode"
 for m in --quick --gate; do

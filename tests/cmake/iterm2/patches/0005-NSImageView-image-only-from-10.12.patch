@@ -1,0 +1,19 @@
+--- a/BetterFontPicker/BetterFontPicker/FontPickerCompositeView.swift
++++ b/BetterFontPicker/BetterFontPicker/FontPickerCompositeView.swift
+@@ -123,11 +123,11 @@ public class FontPickerCompositeView: NSView, AffordanceDelegate, FontFamilyMemb
+ 
+     private func imageViewForImage(withName name: String) -> NSImageView {
+         let bundle = Bundle(for: FontPickerCompositeView.self)
+-        if let image = bundle.image(forResource: NSImage.Name(name)) {
+-            return NSImageView(image: image)
+-        } else {
+-            return NSImageView(image: NSImage(size: NSSize(width: 1, height: 1)))
+-        }
++        // Mavericks: +imageViewWithImage: is new in 10.12, so the view is made at the image's size and given it.
++        let image: NSImage = bundle.image(forResource: NSImage.Name(name)) ?? NSImage(size: NSSize(width: 1, height: 1))
++        let imageView = NSImageView(frame: NSRect(origin: .zero, size: image.size))
++        imageView.image = image
++        return imageView
+     }
+ 
+     @objc(addHorizontalSpacingAccessoryWithInitialValue:)

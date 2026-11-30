@@ -1,0 +1,34 @@
+--- a/BetterFontPicker/BetterFontPicker/TableViewController.swift
++++ b/BetterFontPicker/BetterFontPicker/TableViewController.swift
+@@ -298,7 +298,8 @@ public class TableViewController: NSViewController, FavoritesDataSourceDelegate,
+         textField.identifier = identifier
+         textField.font = NSFont(name: value, size: 12)
+         textField.stringValue = value
+-        textField.lineBreakMode = .byTruncatingTail
++        // Mavericks: NSControl's lineBreakMode is new in 10.10; its cell's, which it sets, is in 10.9 (where -cell is an id, and the cell's is a method).
++        (textField.cell as? NSCell)?.setLineBreakMode(.byTruncatingTail)
+         return textField
+     }
+ 
+--- a/SearchableComboListView/SearchableComboView/SearchableComboTableViewController.swift
++++ b/SearchableComboListView/SearchableComboView/SearchableComboTableViewController.swift
+@@ -335,7 +335,8 @@ class SearchableComboTableViewController: NSViewController {
+         textField.usesSingleLineMode = true
+         textField.identifier = identifier
+         textField.stringValue = value
+-        textField.lineBreakMode = .byTruncatingTail
++        // Mavericks: NSControl's lineBreakMode is new in 10.10; its cell's, which it sets, is in 10.9 (where -cell is an id, and the cell's is a method).
++        (textField.cell as? NSCell)?.setLineBreakMode(.byTruncatingTail)
+         return textField
+     }
+ 
+@@ -356,7 +357,8 @@ class SearchableComboTableViewController: NSViewController {
+         textField.usesSingleLineMode = true
+         textField.identifier = identifier
+         textField.stringValue = value
+-        textField.lineBreakMode = .byTruncatingTail
++        // Mavericks: NSControl's lineBreakMode is new in 10.10; its cell's, which it sets, is in 10.9 (where -cell is an id, and the cell's is a method).
++        (textField.cell as? NSCell)?.setLineBreakMode(.byTruncatingTail)
+         textField.autoresizingMask = []
+         textField.sizeToFit()
+ 

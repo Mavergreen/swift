@@ -1,0 +1,4 @@
+# The symbols scripts/imports-on-10.9.sh finds the frameworks import weakly that 10.9 lacks, each with its guard
+# in the patched iTerm2 sources: `<dylib> <symbol> -- <file>:<line>`.
+SearchableComboListView _OBJC_CLASS_$_NSVisualEffectView -- SearchableComboListView/SearchableComboView/SearchableComboVibrantVisualEffectView.swift:12
+SearchableComboListView _OBJC_METACLASS_$_NSVisualEffectView -- SearchableComboListView/SearchableComboView/SearchableComboVibrantVisualEffectView.swift:12
