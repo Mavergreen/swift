@@ -36,7 +36,10 @@
 #   and install-name flags (and, with SWIFT_RUNTIME_PREFIX, the padding and rpath replacement), each variant's
 #   compile its -fobjc-arc, -fmodules and -x objective-c++ as named, and never -fno-cxx-modules or an
 #   OBJC_CALLER_NOTE (clang22's own clang.cfg turns C++ modules off, and a clang22 whose clang.cfg does not, one
-#   before 22.1.8-mavericks.28, is refused before any caller is built, naming the clang22 it needs), each link Cocoa and the
+#   before 22.1.8-mavericks.28, is refused before any caller is built, naming the clang22 it needs). The clang22 is
+#   CLANG22_PREFIX's, else the mode's (MAVERICKS_MODE, else shipyard's mavericks_mode.sh): the native
+#   /usr/local/mavergreen/clang22 for mavericks, fetch-clang22.sh's for modern; another mode is refused. Each link
+#   Cocoa and the
 #   rpaths @loader_path/. and the runtime's, an ObjC++ one as C++; each clang compile reads the SDK through a view
 #   (-isysroot <view>/sdk/MacOSX10.9.sdk -ivfsoverlay <view>/overlay.json): SDK_VIEW, which reaches the library's
 #   swiftc too, or without it the view SWIFTC applies of its own (the -sdk its -### names), the objcxx compiles'
@@ -471,6 +474,43 @@ for cfg in old none; do
   [ ! -f "$T/cc-calls" ] || fail "$cfg cfg: compiled a caller before refusing the clang: $(cat "$T/cc-calls")"
   if grep -q 'objc/hb/' "$T/calls" 2>/dev/null; then fail "$cfg cfg: built hb's library before refusing the clang: $(cat "$T/calls")"; fi
 done
+
+echo "-- tests/objc/: without CLANG22_PREFIX the callers' clang22 is the mode's, as build.sh's: modern takes"
+echo "   fetch-clang22.sh's (lib.sh's clang22_prefix cross), mavericks the native /usr/local/mavergreen/clang22;"
+echo "   the mode is MAVERICKS_MODE, else shipyard's mavericks_mode.sh; CLANG22_PREFIX wins over either"
+# A checkout whose fetch-clang22.sh is a fake, printing a whole clang22 (every tool clang22_prefix asks for).
+mkdir -p "$T/repo" "$T/c22x/bin" "$T/shipmode"
+for f in make-selftest.sh lib.sh msc.sh tests; do ln -s "$REPO/$f" "$T/repo/$f"; done
+printf '#!/bin/sh\necho called >> "%s/fetch-c22"\necho "%s/c22x"\n' "$T" "$T" > "$T/repo/fetch-clang22.sh"
+for t in clang++ ld64.lld llvm-ar llvm-ranlib llvm-lipo llvm-nm llvm-otool llvm-strings llvm-libtool-darwin; do
+  printf '#!/bin/sh\nexit 0\n' > "$T/c22x/bin/$t"; chmod +x "$T/c22x/bin/$t"
+done
+cp "$T/c22/bin/clang" "$T/c22/bin/clang.cfg" "$T/c22x/bin/"
+printf '#!/bin/sh\necho modern\n' > "$T/shipmode/mavericks_mode.sh"
+# c22run <env>... -- the checkout's make-selftest.sh in SWIFTC= mode with the ObjC caller, CLANG22_PREFIX unset
+c22run() {
+  rm -f "$T/fetch-c22" "$T/cc-calls"
+  ( unset SWIFT_RUNTIME_PREFIX SDK_VIEW CLANG22_PREFIX MAVERICKS_MODE; export PATH="$T/bin:$PATH"
+    env "$@" SWIFTC="$T/fake-swiftc" SELFTEST_SRC="$T/osrc" DIST="$T/dist" sh "$T/repo/make-selftest.sh" ) > "$T/out" 2>&1
+}
+c22run MAVERICKS_MODE=modern || fail "modern mode did not build the callers with fetch-clang22.sh's clang22: $(cat "$T/out")"
+grep -qxF "make-selftest: the Objective-C callers' clang: $T/c22x/bin/clang" "$T/out" && [ -f "$T/fetch-c22" ] \
+  || fail "modern mode did not take fetch-clang22.sh's clang22: $(cat "$T/out")"
+grep -q -- "-o [^ ]*/main-objcxx-modules\.o\$" "$T/cc-calls" || fail "modern mode's clang22 built no objcxx-modules caller: $(cat "$T/cc-calls")"
+c22run SHIPYARD_SCRIPTS="$T/shipmode" || fail "shipyard's modern mode did not build the callers: $(cat "$T/out")"
+grep -qxF "make-selftest: the Objective-C callers' clang: $T/c22x/bin/clang" "$T/out" \
+  || fail "the mode was not shipyard's mavericks_mode.sh's (modern): $(cat "$T/out")"
+c22run MAVERICKS_MODE=mavericks || :   # this box may have no native clang22: only which one is asked for counts
+grep -q "/usr/local/mavergreen/clang22/bin/" "$T/out" || fail "mavericks mode did not take the native /usr/local/mavergreen/clang22: $(cat "$T/out")"
+[ ! -f "$T/fetch-c22" ] || fail "mavericks mode ran fetch-clang22.sh: $(cat "$T/out")"
+if grep -q "$T/c22x" "$T/out"; then fail "mavericks mode took fetch-clang22.sh's clang22: $(cat "$T/out")"; fi
+for m in modern mavericks; do
+  c22run MAVERICKS_MODE=$m CLANG22_PREFIX="$T/c22" || fail "$m mode with CLANG22_PREFIX failed: $(cat "$T/out")"
+  grep -qxF "make-selftest: the Objective-C callers' clang: $T/c22/bin/clang" "$T/out" && [ ! -f "$T/fetch-c22" ] \
+    || fail "$m mode did not take CLANG22_PREFIX's clang22 over its own: $(cat "$T/out")"
+done
+c22run MAVERICKS_MODE=cross && fail "made a bundle in mode cross, shipyard's old name"
+grep -q "mode 'cross' is neither mavericks nor modern" "$T/out" || fail "did not refuse mode cross, naming it: $(cat "$T/out")"
 
 echo "-- tests/objc/: a caller that does not build fails the bundle, naming it"
 printf '#!/bin/sh\nexit 1\n' > "$T/c22/bin/clang"

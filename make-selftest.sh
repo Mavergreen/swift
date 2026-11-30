@@ -74,8 +74,12 @@
 #          says, so a clang22 whose clang.cfg does not, one before 22.1.8-mavericks.28, is refused before any
 #          caller is built), into bin/objc_<dir>-<variant>, beside
 #          bin/lib<dir>.dylib, which they find by @loader_path/.
-#          (run-selftest.sh runs no bin/*.dylib). The clang is CLANG22_PREFIX's bin/clang; unset, SWIFTC= mode's is
-#          /usr/local/mavergreen/clang22's, the default mode's fetch-clang22.sh's. The default mode's clang reads its
+#          (run-selftest.sh runs no bin/*.dylib). The clang is picked in both modes as build.sh picks its clang22:
+#          CLANG22_PREFIX's bin/clang; unset, by the mode (MAVERICKS_MODE, else shipyard's mavericks_mode.sh): on
+#          OS X 10.9 (mavericks) the native package's /usr/local/mavergreen/clang22, anywhere else (modern)
+#          fetch-clang22.sh's, through lib.sh's clang22_prefix (the cross toolchain on a Mac, the release's archive
+#          on Linux). Where no shipyard is found to ask (a 10.9 box with only the toolchain), the mode is mavericks,
+#          saying so. The default mode's clang reads its
 #          SDK through SDK_VIEW, as its swiftc does: -isysroot <view>/sdk/MacOSX10.9.sdk -ivfsoverlay <view>/overlay.json.
 #          SWIFTC= mode gives these compiles, and those of the tests that need the view (above and below), SDK_VIEW
 #          when it is set: the library's swiftc, after its own flags, the view's SDK, the importer's overlay rooted
@@ -102,7 +106,7 @@
 #          modules are binary .swiftmodule files: the compiler here must be the release that built them.
 #          Env: MAVERICKS_BUILD_ROOT, SWIFT_WORK, TC (toolchain usr/), SWIFT_HOST_TOOLCHAIN, DIST (output dir),
 #          RECAULK_IMPORTER, SDK_VIEW, APINOTES,
-#          SWIFT_RUNTIME_PREFIX, SWIFTC, INSTALL_NAME_TOOL, CLANG22_PREFIX, SDKROOT, SELFTEST_SRC (the dir whose
+#          SWIFT_RUNTIME_PREFIX, SWIFTC, INSTALL_NAME_TOOL, CLANG22_PREFIX, MAVERICKS_MODE, SDKROOT, SELFTEST_SRC (the dir whose
 #          *.swift and objc/*/ are the tests, default this repo's tests/), SELFTEST_SUPPORT.
 set -eu
 REPO="$(cd "$(dirname "$0")" && pwd)"
@@ -166,7 +170,7 @@ if [ -n "${SWIFTC:-}" ]; then
   # platform: the generated header names Foundation's types as its swiftc's importer saw them, NSArray<NSString *>
   #           through the view (which parameterizes NSArray) and a bare NSArray without it, and clang refuses type
   #           arguments on the 10.9 SDK's own NSArray: the includer must read the SDK through the same view.
-  OBJC_CLANG="${CLANG22_PREFIX:-/usr/local/mavergreen/clang22}/bin/clang"
+  OBJC_CLANG=""   # objc_clang22's, once a caller is built (below)
   # swiftc_view: prints the SDK view $SWIFTC applies of its own, the directory whose sdk/MacOSX10.9.sdk its -sdk
   # names (in its -### output); fails, saying so, when it names no such view.
   swiftc_view() {
@@ -278,7 +282,7 @@ else
   compile() { _c_o="$1" _c_s="$2" _c_out="$3"; shift 3; objc_swiftc "-$_c_o" "$_c_s" -o "$_c_out" "$@"; }
   # An Objective-C caller's clang: clang22's (CLANG22_PREFIX's, else fetch-clang22.sh's, fetched when a caller is
   # built), reading the SDK its library's swiftc read, through the same SDK view (see SWIFTC= mode's).
-  OBJC_CLANG="${CLANG22_PREFIX:+$CLANG22_PREFIX/bin/clang}"
+  OBJC_CLANG=""   # objc_clang22's, once a caller is built (below)
   objc_clang() {
     if [ -n "$CLANG_VIEW" ]; then "$OBJC_CLANG" -isysroot "$CLANG_VIEW/sdk/MacOSX10.9.sdk" -ivfsoverlay "$CLANG_VIEW/overlay.json" "$@" >&2; return; fi
     "$OBJC_CLANG" -isysroot "$SDK" "$@" >&2
@@ -356,13 +360,37 @@ for src in "$CORPUS"/*.swift; do
     compile Onone "$src" "$B/bin/$n-swift6-Onone" "$@" -swift-version 6; echo "built: $n-swift6-Onone" >&2
   fi
 done
+# objc_clang22: prints the clang22 prefix whose clang builds the Objective-C callers, picked as build.sh picks its
+# clang22 (see the usage): CLANG22_PREFIX, else by the mode, the native package's or fetch-clang22.sh's, each
+# through lib.sh's clang22_prefix, which also holds the prefix to the tools a whole clang22 package has.
+# platform: a 10.9 box with only the toolchain installed (a user's Mac, as SWIFTC= mode serves) has no shipyard to ask
+#           mavericks_mode.sh, and fetch-clang22.sh, which needs shipyard, could not run there anyway: the mode
+#           is then mavericks, and the native package's clang22 is the one to take.
+objc_clang22() {
+  if [ -n "${CLANG22_PREFIX:-}" ]; then printf '%s\n' "$CLANG22_PREFIX"; return; fi
+  _o2_m="${MAVERICKS_MODE:-}"
+  if [ -z "$_o2_m" ]; then
+    if [ -n "${SHIPYARD:-}" ] || . "$REPO/msc.sh" > /dev/null 2>&1; then
+      _o2_m="$(sh "$SHIPYARD/mavericks_mode.sh")" || return 1
+    else
+      echo "make-selftest: no shipyard to ask mavericks_mode.sh, so the mode is mavericks (set MAVERICKS_MODE or CLANG22_PREFIX)" >&2
+      _o2_m=mavericks
+    fi
+  fi
+  case "$_o2_m" in
+    mavericks) clang22_prefix native "$REPO" ;;
+    modern) clang22_prefix cross "$REPO" ;;
+    *) echo "make-selftest: mode '$_o2_m' is neither mavericks nor modern (MAVERICKS_MODE)" >&2; return 1 ;;
+  esac
+}
 # Each tests/objc/<dir>/: an Objective-C program and the Swift library it calls, beside it in bin/ (lib.sh's
 # objc_caller_build), main.m compiled six ways.
 for d in "${SELFTEST_SRC:-$REPO/tests}"/objc/*/; do
   [ -d "$d" ] || continue
   n="$(basename "$d")"
   if [ -z "$OBJC_CLANG" ]; then
-    OBJC_CLANG="$(sh "$REPO/fetch-clang22.sh")/bin/clang" || { echo "make-selftest: fetch-clang22.sh failed" >&2; exit 1; }
+    OBJC_CLANG="$(objc_clang22)/bin/clang" || { echo "make-selftest: no clang22 to build the Objective-C callers (above; CLANG22_PREFIX)" >&2; exit 1; }
+    echo "make-selftest: the Objective-C callers' clang: $OBJC_CLANG" >&2
   fi
   [ -x "$OBJC_CLANG" ] || { echo "make-selftest: no clang22 at $OBJC_CLANG to build the Objective-C callers (CLANG22_PREFIX)" >&2; exit 1; }
   # platform: the objcxx-modules callers need a clang22 whose own clang.cfg turns C++ modules off (lib.sh's
