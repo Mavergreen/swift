@@ -708,7 +708,7 @@ jobs:
     name: vm-test
     needs: [version, build-cross, build]
     runs-on: ubuntu-latest
-    timeout-minutes: 355   # sized in INGREDIENTS ("Every Swift bump merges on green"): 404 binaries to compile and gate, about 214 min at worst; GitHub allows 360
+    timeout-minutes: 355   # sized in INGREDIENTS ("Every Swift bump merges on green"): 406 binaries to compile and gate, about 215 min at worst; GitHub allows 360
     permissions:
       contents: read
       packages: write

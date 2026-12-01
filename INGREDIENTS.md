@@ -219,7 +219,8 @@ every program (below), never `librecaulk-objc.a`, and a program built against an
 runtime update. ld64.lld takes `-u` and the unexported list alike on every host, so the Mac's link and Linux's are
 the same link. Step 7 holds libswiftFoundation to it (`lib.sh`'s `recaulk_carried`): each root defined in the dylib
 and non-external, and no `___recaulk_` name exported; `tests/build-module-test.sh` links a provider-shaped
-fixture with and without each half. `tests/timer_block_test.swift` calls both initializers on 10.9 in the gate.
+fixture with and without each half. `tests/foundation_providers_test.swift`, in the gate, calls each method on 10.9
+with a known answer, holding its implementation to libswiftFoundation's there and to the OS's where the OS has it.
 
 Each image that links Recaulk has its own copy of it, and since 20261120 those copies share a block's cancel
 state, as they share a queue's activation: Recaulk keys both by process-unique selectors, so a raw C block the
@@ -471,7 +472,7 @@ run the real-10.9 gate. It does: `vm-test`, a required check, installs each run'
 merges like any other, as the family's default has it.
 
 The gate is sized, so that upstream's tests can grow. `run-selftest.sh --gate` runs our own binaries 500x plus 10x
-under Guard Malloc (40 of them) and upstream's, each included test at -O and -Onone and once per variant
+under Guard Malloc (42 of them) and upstream's, each included test at -O and -Onone and once per variant
 (`SELFTEST_UPSTREAM_RUNS`, default 20, plus 1 under Guard Malloc), after a `--loads` run. The lists include 8
 Darwin, 31 ObjectiveC and 75 Concurrency tests (most of the Concurrency tests built twice: lit runs them again in
 Swift 5 mode with NonisolatedNonsendingByDefault; two ObjectiveC tests lit builds twice too), 182 builds, 364
@@ -517,10 +518,12 @@ time, as do the other new executor tests), about 2735 s. At Release 1's VM-to-bo
 40272925587), that rest would take about 1150 s, and the VM gate about 2960 + 1150 = 4110 s, 69 min. The VM
 measured more: in run 46149316821 its `--loads` and `--gate` took 95 min (3 min 57 s and 91 min 12 s). From the
 `--gate`'s 91 min, (5472 - 2960) / 2735, this gate's CPU-bound part ran there at about 0.92 of the box's time, not
-0.42, and the budget takes the measured 95 min. Compiling in the VM is allowed a pessimistic 15 s a binary, 101
-min for 404 (that run's took about 4 min). Install and smoke are allowed 18 min, a pessimistic allowance (the old
+0.42, and the budget takes the measured 95 min. Compiling in the VM is allowed a pessimistic 15 s a binary, about
+101.5 min for 406 (that run's 404 took about 4 min). Install and smoke are allowed 18 min, a pessimistic allowance (the old
 estimate's hour less its compiles and gate; that run's took about 6 min). Install, compiles, gate and smoke total
-about 214 min at the worst; the whole vm-test took 106 min in that run, and vm-test-prebuilt, which compiles
+about 215 min at the worst (our foundation_providers_test's two binaries, added since, take a few ms a run: under
+the rule below, about 30 s of compiles and well under a minute of 510 runs each, so about 1 min in all, well inside
+the timeout); the whole vm-test took 106 min in that run, and vm-test-prebuilt, which compiles
 nothing, 96. `vm-test`'s `timeout-minutes` is 355, the most under GitHub's 360: 1.7 times that worst case, where
 it used to be twice. 20 runs stay: 20 plus 1 under Guard Malloc is a short, deterministic-test budget.
 
