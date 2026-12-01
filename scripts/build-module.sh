@@ -2,7 +2,7 @@
 # platform: host-agnostic -- runs a Mavergreen host toolchain's Swift driver and ld64.lld (a modern Mac, OS X 10.9, or Linux)
 #   usage: build-module.sh --name <Module> --link-name <swiftX> --sdk <sdk> --resource-dir <stdlib lib/swift>
 #            --availability <availability-macros.def> --work <dir> --out <dir>
-#            [--I <dir>]... [--link <file>]... [--unexported <list>] [--flag <word>]... [--runtime-floor]
+#            [--I <dir>]... [--link <file>]... [--u <symbol>]... [--unexported <list>] [--flag <word>]... [--runtime-floor]
 #            [--recaulk-importer <dir>] [--sdk-view <overlay.json>] [--apinotes <dir>]
 #            -- <source.swift>...
 #          Compiles one Swift module beside the stdlib, as the stdlib's CMake compiles its own libraries,
@@ -13,9 +13,12 @@
 #          The module imports the Swift module of <resource-dir> (the stdlib build's own, never an
 #          Apple .swiftinterface: the 10.9 SDK has none) and links its libswiftCore; <sdk> is the SDK the
 #          clang importer reads. --I adds an import path (a clang module map's directory, say); --link
-#          names a file the link takes (an archive); --unexported, the -unexported_symbols_list that hides
-#          its globals; --flag, one more word for the compile (a module's own flags, as its
-#          CMakeLists.txt's SWIFT_COMPILE_FLAGS: the test-support modules' -parse-stdlib, -D, ...);
+#          names a file the link takes (an archive); --u, a symbol the link must define although nothing in
+#          the module calls it (`-Xlinker -u -Xlinker <symbol>`: an archive's member is linked only when a
+#          symbol it defines is wanted, so this is how a member nothing calls, one that does its work from a
+#          constructor, gets in); --unexported, the -unexported_symbols_list that hides its globals;
+#          --flag, one more word for the compile (a module's own flags, as its CMakeLists.txt's
+#          SWIFT_COMPILE_FLAGS: the test-support modules' -parse-stdlib, -D, ...);
 #          --recaulk-importer, a toolchain's lib/swift/recaulk-importer (stage-toolchain.sh lays it out), gives the
 #          clang importer Recaulk's dispatch declarations, as the toolchain's swiftc gives them to every program:
 #          `-Xcc -ivfsoverlay -Xcc <work>/recaulk-vfs.yaml`, the YAML lib.sh's recaulk_vfs_yaml writes for <sdk>
@@ -43,7 +46,7 @@
 set -eu
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 usage() { sed -n '3,7p' "$0" | sed 's/^#   *//' >&2; exit 2; }
-NAME=""; LINKNAME=""; SDK=""; RES=""; AVAIL=""; WORK=""; OUT=""; INCS=""; LINKS=""; UNX=""; FLAGS=""; FLOOR=""; IMPORTER=""; SDKVIEW=""; APINOTES=""
+NAME=""; LINKNAME=""; SDK=""; RES=""; AVAIL=""; WORK=""; OUT=""; INCS=""; LINKS=""; ROOTS=""; UNX=""; FLAGS=""; FLOOR=""; IMPORTER=""; SDKVIEW=""; APINOTES=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --name) NAME="$2"; shift 2 ;;
@@ -55,6 +58,8 @@ while [ $# -gt 0 ]; do
     --out) OUT="$2"; shift 2 ;;
     --I) INCS="$INCS -I $2"; shift 2 ;;
     --link) LINKS="$LINKS -Xlinker $2"; shift 2 ;;
+    --u) case "$2" in ""|*[!A-Za-z0-9_\$]*) echo "build-module.sh: --u takes one symbol name, not '$2'" >&2; exit 2 ;; esac
+         ROOTS="$ROOTS -Xlinker -u -Xlinker $2"; shift 2 ;;
     --unexported) UNX="$2"; shift 2 ;;
     --flag) FLAGS="$FLAGS $2"; shift 2 ;;
     --runtime-floor) FLOOR=1; shift ;;
@@ -144,7 +149,7 @@ _bm_rc=0
   -emit-library -module-name "$NAME" -module-link-name "$LINKNAME" \
   -emit-module-path "$OUT/$NAME.swiftmodule/$ARCH-apple-macos.swiftmodule" -avoid-emit-module-source-info \
   -Xlinker -S -Xlinker -install_name -Xlinker "@rpath/lib$LINKNAME.dylib" -Xlinker -compatibility_version -Xlinker 1 \
-  -Xlinker -headerpad_max_install_names $LINKS $UNXFLAGS \
+  -Xlinker -headerpad_max_install_names $LINKS $ROOTS $UNXFLAGS \
   -o "$OUT/$ARCH/lib$LINKNAME.dylib" "$@" 2> "$WORK/compile.log" || _bm_rc=$?
 cat "$WORK/compile.log" >&2
 [ "$_bm_rc" -eq 0 ] || exit "$_bm_rc"

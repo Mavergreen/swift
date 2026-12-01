@@ -14,7 +14,9 @@
 #   `-Xcc -ivfsoverlay -Xcc <work>/recaulk-vfs.yaml`, a YAML naming the SDK and the importer, then
 #   `-Xcc -ivfsoverlay -Xcc <overlay.json>`, and `-Xcc -iapinotes-modules -Xcc <dir>` (a recording driver stands
 #   in, so Dispatch's headers are not needed), and a missing directory or overlay fails naming it; a module with a call the compiler warns recurses forever must be refused,
-#   its warning shown and no dylib left; --flag must hand a word to the compile; and two build roots must give the same bytes (the prefix maps,
+#   its warning shown and no dylib left; --flag must hand a word to the compile; --u must link an archive member nothing
+#   calls (an Objective-C provider's activation root, from a recaulk_subset pick), which --unexported's list hides, and
+#   lib.sh's recaulk_carried must pass that dylib and refuse one linked without either; and two build roots must give the same bytes (the prefix maps,
 #   and compiler patch 0004, without which an escaping-closure check carried the length of the source's path).
 #   SKIPs (77) without SWIFT_HOST_TOOLCHAIN, a shipyard, or a host that can run that toolchain. Reads with
 #   OTOOL, NM and STRINGS, else otool, nm and strings, unless those are the Command Line Tools' stubs (OS X
@@ -165,6 +167,43 @@ MAVERICKS_BUILD_ROOT="$T/r1" SWIFT_WORK="$T/r1/work" sh "$BM" --name Tiny --link
   --resource-dir "$HTC/lib/swift" --availability "$T/r1/work/avail.def" --work "$T/r1/work/tmp" --out "$T/r1/work/out" \
   --flag -D --flag TINY_FLAG -- "$T/r1/work/src/Tiny.swift" "$T/r1/work/src/Helper.swift" "$T/r1/work/src/Flagged.swift" \
   > "$T/log4" 2>&1 || { cat "$T/log4"; fail "--flag -D --flag TINY_FLAG did not reach the compile"; }
+
+echo "-- --u links an archive member nothing calls (an Objective-C provider's root), hidden by --unexported; each half is needed"
+# A provider group as Recaulk's librecaulk-objc.a shapes one: a root no code calls, whose member adds the methods
+# from a constructor, and a helper it calls in another member; recaulk_subset's pick and list, as build.sh's.
+mkdir -p "$T/objc"
+printf '%s\n' 'extern int __recaulk_objc_fixture_add(void);' \
+  'static void activateAtLoad(void) __attribute__((constructor));' 'static void activateAtLoad(void) { __recaulk_objc_fixture_add(); }' \
+  'void __recaulk_objc_activate_fixture(void) {}' > "$T/objc/root.c"
+printf '%s\n' 'int __recaulk_objc_fixture_add(void) { return 1; }' > "$T/objc/common.c"
+for o in root common; do
+  "$T/host/usr/bin/clang" -c -target x86_64-apple-macosx10.9 -isysroot "$SDK" "$T/objc/$o.c" -o "$T/objc/$o.o" || fail "cannot build $o.o"
+done
+AR="${AR:-${X:+$X/llvm-ar}}"; AR="${AR:-ar}"; export AR
+( cd "$T/objc" && "$AR" rcs objc.a root.o common.o ) || fail "cannot build the provider archive"
+recaulk_subset "$T/objc/objc.a" "$T/objc/sub.a" "$T/objc/sub.unx" ___recaulk_objc_activate_fixture || fail "recaulk_subset refused the fixture"
+providers() {  # providers <log> [--u ___recaulk_objc_activate_fixture] [--unexported <list>] -- Tiny linking the subset
+  _p_log="$1"; shift
+  MAVERICKS_BUILD_ROOT="$T/r1" SWIFT_WORK="$T/r1/work" sh "$BM" --name Tiny --link-name swiftTiny --sdk "$SDK" \
+    --resource-dir "$HTC/lib/swift" --availability "$T/r1/work/avail.def" --work "$T/r1/work/tmp" --out "$T/r1/work/out" \
+    --link "$T/objc/sub.a" "$@" -- "$T/r1/work/src/Tiny.swift" "$T/r1/work/src/Helper.swift" > "$_p_log" 2>&1 \
+    || { cat "$_p_log"; fail "build-module.sh failed linking the provider archive ($*)"; }
+}
+providers "$T/log8" --u ___recaulk_objc_activate_fixture --unexported "$T/objc/sub.unx"
+recaulk_carried "$D" ___recaulk_objc_activate_fixture ___recaulk_objc_fixture_add 2> "$T/err8" \
+  || { cat "$T/err8"; fail "with --u and --unexported, Tiny does not carry the provider hidden"; }
+"$OTOOL" -l "$D" | grep -q 'sectname __mod_init_func\|sectname __init_offsets' || fail "Tiny has no initializer section, so the provider's constructor never runs"
+echo "   mutant: no --u"
+providers "$T/log8" --unexported "$T/objc/sub.unx"
+if recaulk_carried "$D" ___recaulk_objc_activate_fixture 2> "$T/err8"; then fail "recaulk_carried passed a Tiny linked without --u"; fi
+grep -q 'does not define ___recaulk_objc_activate_fixture' "$T/err8" || fail "without --u, not refused for the missing root: $(cat "$T/err8")"
+echo "   mutant: no --unexported"
+providers "$T/log8" --u ___recaulk_objc_activate_fixture
+if recaulk_carried "$D" ___recaulk_objc_activate_fixture 2> "$T/err8"; then fail "recaulk_carried passed a Tiny linked without --unexported"; fi
+grep -q 'exports Recaulk.s internals: .*___recaulk_objc_activate_fixture' "$T/err8" || fail "without --unexported, not refused for the export: $(cat "$T/err8")"
+if MAVERICKS_BUILD_ROOT="$T/r1" SWIFT_WORK="$T/r1/work" sh "$BM" --name Tiny --link-name swiftTiny --sdk "$SDK" \
+  --resource-dir "$HTC/lib/swift" --availability "$T/r1/work/avail.def" --work "$T/r1/work/tmp" --out "$T/r1/work/out" \
+  --u '-all_load' -- "$T/r1/work/src/Tiny.swift" > "$T/log8" 2>&1; then fail "--u took a flag for a symbol"; fi
 
 echo "-- two build roots, the same bytes"
 src "$T/r1"; build "$T/r1" > "$T/log1" 2>&1 || { cat "$T/log1"; fail "rebuild in r1 failed"; }

@@ -596,6 +596,34 @@ recaulk_notices() {
   [ "$_rn_bad" -eq 0 ]
 }
 
+# recaulk_carried <dylib> <symbol>... -- Recaulk code an image carries though nothing in it calls that code: an
+# Objective-C provider group, which adds its methods from a constructor once its activation root is linked
+# (the link's -u <root>; Recaulk's README, "Objective-C methods"). Each <symbol> must be defined in <dylib>, in
+# a section, and non-external, so the root got in and nothing outside the image binds to it; and <dylib> must
+# export no ___recaulk_ name at all. Reads with ${NM:-nm} (-m and -gU; Apple's nm or llvm-nm print the same).
+# Fails naming each problem.
+recaulk_carried() {
+  _rc_lib="$1"; shift
+  [ $# -gt 0 ] || { echo "recaulk_carried: no symbols named" >&2; return 2; }
+  _rc_m="$("${NM:-nm}" -m "$_rc_lib")" || { echo "recaulk_carried: ${NM:-nm} could not read $_rc_lib" >&2; return 1; }
+  [ -n "$_rc_m" ] || { echo "recaulk_carried: read no symbols from $_rc_lib" >&2; return 1; }
+  _rc_x="$("${NM:-nm}" -gU "$_rc_lib" | awk '{ print $NF }')" || { echo "recaulk_carried: ${NM:-nm} could not read $_rc_lib's exports" >&2; return 1; }
+  _rc_bad=0
+  for _rc_s in "$@"; do
+    # Whole names, compared as strings: "<address> (<segment>,<section>) non-external [(was a private external)] <name>".
+    printf '%s\n' "$_rc_m" | awk -v s="$_rc_s" '$NF == s && $2 ~ /^\(__/ && $3 == "non-external" { f = 1 } END { exit !f }' && continue
+    if printf '%s\n' "$_rc_m" | awk -v s="$_rc_s" '$NF == s && $2 ~ /^\(__/ { f = 1 } END { exit !f }'; then
+      echo "recaulk_carried: $_rc_lib defines $_rc_s external, where nothing outside it may bind to it" >&2
+    else
+      echo "recaulk_carried: $_rc_lib does not define $_rc_s (was the link given -u $_rc_s?)" >&2
+    fi
+    _rc_bad=1
+  done
+  _rc_l="$(printf '%s\n' "$_rc_x" | grep '^___recaulk_' || :)"
+  [ -z "$_rc_l" ] || { echo "recaulk_carried: $_rc_lib exports Recaulk's internals: $(printf '%s' "$_rc_l" | tr '\n' ' ')" >&2; _rc_bad=1; }
+  [ "$_rc_bad" -eq 0 ]
+}
+
 # macho_minos <macho> -- the minimum macOS <macho> records: macho_version's first word. Prints nothing when
 # the file records neither.
 macho_minos() {

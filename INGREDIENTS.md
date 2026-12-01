@@ -202,6 +202,25 @@ compiled against the declarations every program's `swiftc` shows the importer (`
 same Recaulk by `lib.sh`'s `recaulk_importer_layout`) and the patched `Dispatch.apinotes`, so it declares what a
 program sees.
 
+libswiftFoundation takes a fifth, from Recaulk's other archive, `librecaulk-objc.a` (the same pinned release):
+its Objective-C providers, the 10.9 bodies of Foundation methods macOS 10.10 and 10.12 added that the SDK view
+declares over 10.9's classes. Without them a program that calls `Timer.scheduledTimer(withTimeInterval:repeats:block:)`
+or `Timer(timeInterval:repeats:block:)` compiled, and on 10.9 died with "unrecognized selector". A provider group
+adds its methods to the class from a constructor, only where the class lacks them, and is linked only through its
+activation root, which nothing calls: the link names it with `-u` (Recaulk's README, "Objective-C methods").
+`build.sh` takes `recaulk_subset`'s pick for two roots, `___recaulk_objc_activate_timer` (NSTimer's two block
+initializers) and `___recaulk_objc_activate_foundation` (NSLocale's `languageCode` and `countryCode`, NSString's
+`containsString:` and `localizedCaseInsensitiveContainsString:`), links it into libswiftFoundation with
+`-u` for each (`build-module.sh --u`), and hides every global it defines, as for the others; not AppKit's roots,
+which belong with an AppKit overlay. Foundation is the overlay's strong link, so the classes are loaded before the
+constructors run. The overlay that owns the declarations carries the bodies, so every program that imports
+Foundation gets them from the runtime with nothing on its own link line: the toolchains link `librecaulk.a` into
+every program (below), never `librecaulk-objc.a`, and a program built against an older runtime gets them from a
+runtime update. ld64.lld takes `-u` and the unexported list alike on every host, so the Mac's link and Linux's are
+the same link. Step 7 holds libswiftFoundation to it (`lib.sh`'s `recaulk_carried`): each root defined in the dylib
+and non-external, and no `___recaulk_` name exported; `tests/build-module-test.sh` links a provider-shaped
+fixture with and without each half. `tests/timer_block_test.swift` calls both initializers on 10.9 in the gate.
+
 Each image that links Recaulk has its own copy of it, and since 20261120 those copies share a block's cancel
 state, as they share a queue's activation: Recaulk keys both by process-unique selectors, so a raw C block the
 program's own copy of Recaulk created (the toolchains link one into every program, below) and the overlay's copy
@@ -456,7 +475,7 @@ under Guard Malloc (40 of them) and upstream's, each included test at -O and -On
 (`SELFTEST_UPSTREAM_RUNS`, default 20, plus 1 under Guard Malloc), after a `--loads` run. The lists include 8
 Darwin, 31 ObjectiveC and 75 Concurrency tests (most of the Concurrency tests built twice: lit runs them again in
 Swift 5 mode with NonisolatedNonsendingByDefault; two ObjectiveC tests lit builds twice too), 182 builds, 364
-upstream binaries, 404 with ours. 55 of those tests have their output checked with FileCheck, 198 of the binaries.
+upstream binaries, 406 with ours. 55 of those tests have their output checked with FileCheck, 198 of the binaries.
 
 Measured on the real box (ultimate-hat, 12 cores, shared: load 3 to 5.5): the whole `--gate`, 274 binaries, took
 70 min 41 s and passed; 280 binaries, 65 min 1 s; 310, with the Dispatch tests, 79 min 32 s (load 2 to 3; the

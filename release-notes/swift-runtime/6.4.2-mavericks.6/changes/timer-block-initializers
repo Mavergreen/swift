@@ -1,0 +1,1 @@
+Timer's block-based initializers no longer crash on Mac OS X 10.9.

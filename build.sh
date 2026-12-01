@@ -33,7 +33,8 @@
 #   the family's one shared libc++, never the SDK's, which on 10.9 is the OS's own; libswiftCore links
 #   Recaulk's definitions of the post-10.9 APIs RECAULK_RUNTIME_SYMBOLS names, statically, from
 #   librecaulk.a (fetch-recaulk.sh, pins.env's RECAULK_VERSION), and nothing else of Recaulk's;
-#   libswift_Concurrency, those RECAULK_CONCURRENCY_SYMBOLS names, the same way.
+#   libswift_Concurrency, those RECAULK_CONCURRENCY_SYMBOLS names, the same way; libswiftFoundation, the
+#   Objective-C providers whose roots RECAULK_FOUNDATION_ROOTS names, from the same release's librecaulk-objc.a.
 # Env: MAVERICKS_BUILD_ROOT (build root, see lib.sh), SWIFT_WORK (sources and build trees, default
 #   $SWIFT_BUILD/work), SWIFT_RUNTIME_OUT (the staged payload, default $SWIFT_BUILD/payload/runtime),
 #   SWIFT_SELFTEST_SUPPORT_OUT (the self-test's support, default $SWIFT_BUILD/payload/selftest-support),
@@ -512,18 +513,40 @@ build_overlay CoreFoundation swiftCoreFoundation --I "$OVS/CoreFoundation/shims"
 build_overlay CoreGraphics swiftCoreGraphics --recaulk-importer "$DISPATCH_IMPORTER" --apinotes "$OVS/apinotes" \
   --flag -framework --flag ApplicationServices -- \
   "$OVS/CoreGraphics/CoreGraphics.swift" "$OVS/CoreGraphics/Private.swift" "$OVS/CoreGraphics/CGFloat.swift"
+# spec: INGREDIENTS.md "Recaulk" -- the SDK view declares Foundation methods 10.9's classes lack, whose 10.9 bodies
+#       are Recaulk's Objective-C providers (librecaulk-objc.a, from the Recaulk just fetched): the timer group
+#       (+[NSTimer scheduledTimerWithTimeInterval:repeats:block:] and +timerWithTimeInterval:repeats:block:) and
+#       the foundation group (NSLocale's languageCode and countryCode, NSString's containsString: and
+#       localizedCaseInsensitiveContainsString:). The overlay that owns the declarations carries the bodies, so
+#       every program that imports Foundation gets them from the runtime, with nothing on its own link line, a
+#       program built before this release included. Each group adds its methods from a constructor, only where
+#       the class lacks them, once its activation root is linked; Foundation, which holds the classes, is the
+#       overlay's strong link, so it is loaded before that constructor runs. recaulk_subset picks each root's
+#       members and what they call in the archive, and lists every global they define for the unexported list.
+RECAULK_FOUNDATION_ROOTS="___recaulk_objc_activate_timer ___recaulk_objc_activate_foundation"
+RECAULK_FOUNDATION_A="$ROOT/recaulk-foundation.a"; RECAULK_FOUNDATION_UNX="$ROOT/recaulk-foundation.unexported"
+# shellcheck disable=SC2086  # space-free symbol names
+( NM="$X/llvm-nm"; AR="$X/llvm-ar"; RECAULK_EXPECTED_SHADOWS=""
+  recaulk_subset "$RECAULK_PREFIX/lib/librecaulk-objc.a" "$RECAULK_FOUNDATION_A" "$RECAULK_FOUNDATION_UNX" $RECAULK_FOUNDATION_ROOTS ) \
+  || { echo "FAIL: could not take $RECAULK_FOUNDATION_ROOTS from $RECAULK_PREFIX/lib/librecaulk-objc.a"; exit 1; }
+echo "    Recaulk $RECAULK_VERSION for Foundation: $RECAULK_FOUNDATION_ROOTS, $(grep -c . "$RECAULK_FOUNDATION_UNX") globals, all unexported"
+# platform: a provider group's root is linked only through -u (Recaulk's README, "Objective-C methods"): nothing
+#           calls it, and an archive member is linked only when a symbol it defines is wanted. ld64.lld takes -u
+#           and the unexported list alike on every host, so the Mac's link and Linux's are one link.
+FOUNDATION_ROOT_FLAGS=""; for _fr in $RECAULK_FOUNDATION_ROOTS; do FOUNDATION_ROOT_FLAGS="$FOUNDATION_ROOT_FLAGS --u $_fr"; done
 # Every .swift overlay-sources.sh laid out for Foundation, in C collation, so the compile is the same on every host;
 # none (an unmatched glob, which would be passed on as the literal ./*.swift) fails before any compile.
 FOUNDATION_SOURCES="$(cd "$OVS/Foundation" && printf '%s\n' ./*.swift | LC_ALL=C sort | sed "s|^\./|$OVS/Foundation/|")" \
   || { echo "FAIL: could not list $OVS/Foundation's sources"; exit 1; }
 [ -f "${FOUNDATION_SOURCES%%
 *}" ] || { echo "FAIL: $OVS/Foundation holds no .swift sources -- overlay-sources.sh laid out none"; exit 1; }
-# shellcheck disable=SC2086  # the laid-out Foundation sources, space-free names (overlay-sources.sh's)
+# shellcheck disable=SC2086  # the laid-out Foundation sources, space-free names (overlay-sources.sh's), and the --u pairs
 build_overlay Foundation swiftFoundation --I "$OVS/CoreFoundation/shims" --I "$OVS/Foundation/shims" --recaulk-importer "$DISPATCH_IMPORTER" \
   --apinotes "$OVS/apinotes" \
   --flag -Xllvm --flag -sil-inline-generics --flag -Xllvm --flag -sil-partial-specialization \
   --flag -framework --flag Foundation --flag -framework --flag CoreFoundation \
-  --link "$ROOT/overlays/obj/DataThunks.m.o" --link "$ROOT/overlays/obj/BundleLookup.mm.o" -- $FOUNDATION_SOURCES
+  --link "$ROOT/overlays/obj/DataThunks.m.o" --link "$ROOT/overlays/obj/BundleLookup.mm.o" \
+  --link "$RECAULK_FOUNDATION_A" $FOUNDATION_ROOT_FLAGS --unexported "$RECAULK_FOUNDATION_UNX" -- $FOUNDATION_SOURCES
 
 # spec: "Upstream tests" -- upstream's own Darwin, ObjectiveC and Concurrency tests run on the 10.9 gate; most import
 #       StdlibUnittest: it, and the three modules it imports, are built here with build-module.sh, as their
@@ -635,6 +658,7 @@ DARWIN="$RES/macosx/$ARCH/libswiftDarwin.dylib"
 CONCURRENCY="$RES/macosx/$ARCH/libswift_Concurrency.dylib"
 DISPATCH="$RES/macosx/$ARCH/libswiftDispatch.dylib"
 FOUNDATION_DYLIBS="$RES/macosx/$ARCH/libswiftCoreFoundation.dylib $RES/macosx/$ARCH/libswiftCoreGraphics.dylib $RES/macosx/$ARCH/libswiftFoundation.dylib"
+FOUNDATION="$RES/macosx/$ARCH/libswiftFoundation.dylib"
 SHIPPED_DYLIBS="$CORE $(dirname "$CORE")/libswiftSwiftOnoneSupport.dylib $DARWIN $RES/macosx/$ARCH/libswiftObjectiveC.dylib $DISPATCH $CONCURRENCY $FOUNDATION_DYLIBS"
 for lib in $SHIPPED_DYLIBS; do [ -f "$lib" ] || { echo "FAIL: no $lib to check"; exit 1; }; done
 # platform: dyld_info reads an x86_64 Mach-O natively on an arm64 host. `arch -x86_64 dyld_info`
@@ -694,10 +718,19 @@ recaulk_shadows_hidden() {
 }
 # shellcheck disable=SC2086  # space-free pairs
 recaulk_shadows_hidden "$DISPATCH" $RECAULK_DISPATCH_SHADOWS
-# spec: INGREDIENTS.md "Recaulk" -- the dylibs that link no Recaulk subset (libswiftSwiftOnoneSupport, libswiftObjectiveC
-#       and Foundation's three: every API they call is 10.9's, as the import check below holds them to) carry none
-#       of Recaulk's code: no ___recaulk_ symbol at all, defined or called.
-for lib in "$(dirname "$CORE")/libswiftSwiftOnoneSupport.dylib" "$RES/macosx/$ARCH/libswiftObjectiveC.dylib" $FOUNDATION_DYLIBS; do
+# spec: INGREDIENTS.md "Recaulk" -- libswiftFoundation carries Recaulk's Foundation providers: each activation root
+#       defined in it and non-external (the -u got it in, the unexported list hid it), every global of their members
+#       unexported, and no ___recaulk_ name exported (lib.sh's recaulk_carried).
+# shellcheck disable=SC2086  # space-free symbol names
+recaulk_hidden "$FOUNDATION" "$RECAULK_FOUNDATION_UNX" $RECAULK_FOUNDATION_ROOTS
+# shellcheck disable=SC2086  # space-free symbol names
+recaulk_carried "$FOUNDATION" $RECAULK_FOUNDATION_ROOTS || { echo "FAIL: $FOUNDATION does not carry Recaulk's Foundation providers hidden (above)"; exit 1; }
+echo "    libswiftFoundation: Recaulk's $RECAULK_FOUNDATION_ROOTS, defined and hidden"
+# spec: INGREDIENTS.md "Recaulk" -- the dylibs that link no Recaulk subset (libswiftSwiftOnoneSupport, libswiftObjectiveC,
+#       libswiftCoreFoundation and libswiftCoreGraphics: every API they call is 10.9's, as the import check below holds
+#       them to) carry none of Recaulk's code: no ___recaulk_ symbol at all, defined or called.
+for lib in "$(dirname "$CORE")/libswiftSwiftOnoneSupport.dylib" "$RES/macosx/$ARCH/libswiftObjectiveC.dylib" \
+           "$RES/macosx/$ARCH/libswiftCoreFoundation.dylib" "$RES/macosx/$ARCH/libswiftCoreGraphics.dylib"; do
   _rn="$("${NM:-nm}" "$lib")" || { echo "FAIL: could not read $lib's symbols"; exit 1; }
   [ -n "$_rn" ] || { echo "FAIL: read no symbols from $lib"; exit 1; }
   if printf '%s\n' "$_rn" | grep -q ' ___recaulk_'; then
@@ -707,7 +740,7 @@ done
 # spec: INGREDIENTS.md "Recaulk" -- APSL 2.0 section 2.3 wants the "source is available" notice in the code
 #       itself and in the documentation. Recaulk embeds it in each Apple-derived member and lists it in
 #       share/recaulk/notices.tsv: every dylib that links a Recaulk subset (libswiftCore, libswiftDarwin,
-#       libswift_Concurrency and libswiftDispatch; the other five link none) must still carry the notice of each
+#       libswift_Concurrency, libswiftDispatch and libswiftFoundation; the other four link none) must still carry the notice of each
 #       APSL member it links after our link (dead-stripping, -S, the unexported list), and NOTICE must carry it too
 #       (lib.sh's recaulk_notices).
 #       The tsv lists only APSL members, so a linked MacPorts mp-* member without a row passes only when
@@ -725,6 +758,7 @@ recaulk_notices_in "$CORE" "$RECAULK_A"
 recaulk_notices_in "$DARWIN" "$RECAULK_DARWIN_A"
 recaulk_notices_in "$CONCURRENCY" "$RECAULK_CONC_A"
 recaulk_notices_in "$DISPATCH" "$RECAULK_DISPATCH_A"
+recaulk_notices_in "$FOUNDATION" "$RECAULK_FOUNDATION_A"
 # spec: INGREDIENTS.md "Recaulk in every program" -- both toolchain pkgs ship this librecaulk.a whole
 #       (stage-toolchain.sh's lib/recaulk), so NOTICE carries the notice of every APSL member in it (the
 #       archive's strings hold each one), and every other MacPorts member is named here, its source's
@@ -850,4 +884,4 @@ IMPORTS_SUP="$(DYLDINFO="$DYLDINFO" NM="${NM:-nm}" OTOOL="${OTOOL:-otool}" sh "$
   "$HERE/scripts/resources/weak-absent-on-10.9.txt" $SUPPORT_DYLIBS)" \
   || { printf '%s\n' "$IMPORTS_SUP"; echo "FAIL: a test-support library imports what OS X 10.9 lacks (listed above)"; exit 1; }
 printf '%s\n' "$IMPORTS_SUP"
-echo "OK: minOS $DEPLOYMENT; no os_unfair_lock; Recaulk's $RECAULK_RUNTIME_SYMBOLS (libswiftCore), $RECAULK_DARWIN_SYMBOLS (libswiftDarwin), $RECAULK_CONCURRENCY_SYMBOLS (libswift_Concurrency) and $RECAULK_DISPATCH_SYMBOLS (libswiftDispatch) defined and hidden, none in the rest; Recaulk's APSL notices in the code and NOTICE; no debug strings; no build paths; checked $(for lib in $SHIPPED_DYLIBS; do printf '%s ' "${lib##*/}"; done); staged in $OUT; no test support in it"
+echo "OK: minOS $DEPLOYMENT; no os_unfair_lock; Recaulk's $RECAULK_RUNTIME_SYMBOLS (libswiftCore), $RECAULK_DARWIN_SYMBOLS (libswiftDarwin), $RECAULK_CONCURRENCY_SYMBOLS (libswift_Concurrency), $RECAULK_DISPATCH_SYMBOLS (libswiftDispatch) and $RECAULK_FOUNDATION_ROOTS (libswiftFoundation) defined and hidden, none in the rest; Recaulk's APSL notices in the code and NOTICE; no debug strings; no build paths; checked $(for lib in $SHIPPED_DYLIBS; do printf '%s ' "${lib##*/}"; done); staged in $OUT; no test support in it"

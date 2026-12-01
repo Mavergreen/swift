@@ -319,10 +319,18 @@ dispatch_assert_queue, dispatch_assert_queue_not, dispatch_assert_queue_barrier,
 dispatch_get_global_queue, dispatch_queue_create and dispatch_resume from Recaulk (the
 release pinned in pins.env; its license is below), Recaulk's own code.
 
+libswiftFoundation, the Foundation overlay, contains, statically linked, Recaulk's
+Objective-C definitions of NSTimer's scheduledTimerWithTimeInterval:repeats:block: and
+timerWithTimeInterval:repeats:block:, NSLocale's languageCode and countryCode, and
+NSString's containsString: and localizedCaseInsensitiveContainsString:, with the code
+that adds them to those classes where Mac OS X lacks them (librecaulk-objc.a, the
+release pinned in pins.env; its license is below), Recaulk's own code.
+
 libswiftCore also contains, statically linked, the definitions of
 os_system_version_get_current_version, objc_readClassPair, fma, fmal and truncl from Recaulk (librecaulk.a, the release
 pinned in pins.env), https://github.com/Mavergreen/recaulk, as libswiftDarwin contains its openat
-and libswift_Concurrency and libswiftDispatch the APIs named above, under this license:
+and libswift_Concurrency, libswiftDispatch and libswiftFoundation the APIs named above, under
+this license:
 
   Copyright (c) 2025 Wowfunhappy
   Copyright (c) 2026 Amitai Schleier

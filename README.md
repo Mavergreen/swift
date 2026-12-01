@@ -61,7 +61,11 @@ top-level decoding, `UndoManager` registration with a handler, the ISO 8601 JSON
 properties of 10.13, `URLRequest`'s network-access constraints, the `URLSession` extensions of 10.12 and 10.15,
 `URLCache`'s directory initializer, `NSError`'s user-info provider and 10.15 keys, and the coders' Combine
 conformances. `DateInterval` is there, but bridges to no class (`NSDateInterval` is 10.12). JSON top-level
-fragments are read everywhere and written on macOS 10.15 and later. NOTICE lists each change made to the overlay's
+fragments are read everywhere and written on macOS 10.15 and later. `Timer.scheduledTimer(withTimeInterval:repeats:block:)`
+and `Timer(timeInterval:repeats:block:)`, which macOS 10.12 added, work on 10.9 too, as do `NSLocale`'s `languageCode`
+and `countryCode` and `NSString`'s `containsString:` and `localizedCaseInsensitiveContainsString:`: the runtime's
+Foundation overlay carries Recaulk's versions and adds them where the OS lacks them, so a program needs nothing on
+its own link line, and one built against an earlier runtime gets them by updating the runtime. NOTICE lists each change made to the overlay's
 sources for 10.9, and each removal's patch, under `patches/overlays/`, names the declaration that would bring it back.
 
 `swiftc` reads the 10.9 SDK as this release's overlays were built against it: with Recaulk's declarations
