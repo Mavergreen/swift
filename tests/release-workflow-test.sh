@@ -263,7 +263,7 @@ versioning() {
     END {
       for (o = 1; o <= m; o++) {
         s = order[o]
-        if (!(s in mac) && s != "publish") continue
+        if (!(s in mac) && s != "publish" && s != "collect") continue
         delete seen; todo = need[s]; ok = 0
         while (todo != "" && !ok) {
           k = split(todo, q, " "); todo = ""
@@ -379,16 +379,19 @@ macos() {
     case "$k" in mutant.yml:*) k="release.yml:${k#mutant.yml:}" ;; esac
     grep -q "^- macos-runner:$k: .*exit" "$T/devs" || { echo "$k runs on macOS with no '- macos-runner:$k: <reason, exit>' in INGREDIENTS.md"; return 1; }
   done < "$T/macjobs"
-  for j in linux-compiler-probe linux-compiler-tools linux-compiler-llvm linux-compiler-swift linux-runtime vm-test-prebuilt equivalence; do
+  for j in linux-compiler-probe linux-compiler-tools linux-compiler-llvm linux-compiler-swift linux-runtime vm-test-prebuilt equivalence collect; do
     if grep -qx "release.yml:$j" "$T/macjobs"; then echo "release.yml's $j runs on macOS"; return 1; fi
   done
 }
 ING="$REPO/INGREDIENTS.md"
 macos "$W" "$ING" > "$T/why" || fail "$(cat "$T/why")"
-for j in build-cross build collect; do grep -qx "release.yml:$j" "$T/macjobs" || fail "the macOS parser missed release.yml:$j"; done
-# version is shell and git: it runs on Linux.
-awk '/^  version:$/ { j = 1; next } /^  [a-z-]+:$/ { j = 0 } j' "$W" | grep -qx '    runs-on: ubuntu-latest' || fail "release.yml's version job does not run on Linux"
-for j in build-cross build collect; do
+for j in build-cross build; do grep -qx "release.yml:$j" "$T/macjobs" || fail "the macOS parser missed release.yml:$j"; done
+# Both version derivation and collection run on Linux.
+for j in version collect; do
+  awk -v j="$j" '$0 == "  " j ":" { on = 1; next } /^  [a-z-]+:$/ { on = 0 } on' "$W" \
+    | grep -qx '    runs-on: ubuntu-latest' || fail "release.yml's $j job does not run on Linux"
+done
+for j in build-cross build; do
   sed "/^- macos-runner:release.yml:$j: /d" "$ING" > "$T/ing"
   if macos "$W" "$T/ing" > "$T/why"; then fail "accepted release.yml:$j on macOS undeclared"; fi
   echo "  refused $j undeclared: $(cat "$T/why")"

@@ -35,7 +35,8 @@ mkdir -p "$T/fakebin"
 for c in rm mkdir cp mv ln chmod; do
   printf '#!/bin/sh\necho "%s $*" >> "%s/writes.log"\nexit 1\n' "$c" "$T" > "$T/fakebin/$c"; chmod +x "$T/fakebin/$c"
 done
-ln -s /bin "$T/rootchild"
+# Use a physical child of /: on merged-/usr Linux, /bin resolves to /usr/bin.
+ln -s /usr "$T/rootchild"
 for bad in "" // /. /tmp/.. "$T/rootchild/.."; do
   rc=0; PATH="$T/fakebin:$PATH" SWIFT_WORK="$W" sh "$REPO/scripts/stage-toolchain.sh" --recaulk "$W/recaulk" "$bad" 2>/dev/null || rc=$?
   [ "$rc" = 2 ] || fail "out-dir '$bad': exit $rc, not 2 (refused)"

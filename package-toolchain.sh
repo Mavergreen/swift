@@ -1,9 +1,10 @@
 #!/bin/sh
-# platform: macOS-only -- pkgbuild and productbuild assemble the pkg
+# platform: host-agnostic -- shipyard's helpers build the pkg with stevedore
 #   usage: [STAGE_HOST=x86_64|arm64] package-toolchain.sh
 #          Packages $OUT (scripts/stage-toolchain.sh's payload for the same STAGE_HOST) as
 #          $DIST/<product>-<version>.pkg: shipyard's stage_product.sh writes the manifest and install
-#          scripts and stages the updater ($UPD_APP) when it is built; pkgbuild; then set_install_floor.sh.
+#          scripts and stages the updater ($UPD_APP) when it is built. build_component_pkg.sh and
+#          set_install_floor.sh assemble the product archive.
 #          STAGE_HOST x86_64 (the default) is swift-toolchain, for OS X 10.9: a 10.9.5 floor, x86_64. arm64
 #          is swift-toolchain-cross, for an Apple-silicon Mac: an 11.0 floor, arm64, and the line
 #          `cross` in group swift, so it always exports swiftc-cross, and swiftc when it is the group's
@@ -25,7 +26,7 @@ IDENTIFIER="dev.mavergreen.$PRODUCT"
 NAME="$PRODUCT-$VERSION"
 LICENSE_TXT="$OUT/usr/local/mavergreen/$PRODUCT/share/doc/LICENSE.txt"
 [ -f "$LICENSE_TXT" ] || { echo "no $PRODUCT payload in $OUT; run STAGE_HOST=${STAGE_HOST:-x86_64} scripts/stage-toolchain.sh" >&2; exit 1; }
-# Nothing installs at the root of the disk: pkgbuild --root ships every file in $OUT.
+# Nothing installs at the root of the disk: the component ships every file in $OUT.
 stray="$(find "$OUT" -mindepth 1 -maxdepth 1 ! -type d)"
 [ -z "$stray" ] || { echo "files at the payload root would install into /: $stray" >&2; exit 1; }
 mkdir -p "$DIST"
@@ -83,8 +84,8 @@ else
 fi
 sh "$SHIPYARD/stage_product.sh" "$@"
 
-pkgbuild --root "$OUT" --identifier "$IDENTIFIER" --version "$VERSION" \
-  --scripts "$SCR" --install-location / "$DIST/$PRODUCT-component.pkg"
+sh "$SHIPYARD/build_component_pkg.sh" --root "$OUT" --identifier "$IDENTIFIER" --version "$VERSION" \
+  --scripts "$SCR" --install-location / --out "$DIST/$PRODUCT-component.pkg" >/dev/null
 if [ "$PRODUCT" = swift-toolchain ]; then
   TITLE="Mavericks Swift Toolchain — a Swift compiler for OS X 10.9"; set -- --host-arch x86_64
 else

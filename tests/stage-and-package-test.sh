@@ -1,7 +1,7 @@
 #!/bin/sh
 # platform: macOS-only -- cc builds the Mach-O fixtures, and pkgutil, lsbom and PlistBuddy read the pkg under test
 # usage: sh tests/stage-and-package-test.sh   (from the repo root, as run-repo-tests.sh runs it)
-#   On any host, checks package.sh builds the pkg through shipyard's seams (build_component_pkg.sh and
+#   On any host, checks both packagers build the pkg through shipyard's seams (build_component_pkg.sh and
 #   set_install_floor.sh), never pkgbuild or productbuild. Then, on a Mac,
 #   stages a fake build with scripts/stage-runtime.sh, packages it with package.sh, and checks the
 #   payload is exactly the runtime prefix and its manifest (plus, when an updater is staged, the
@@ -13,13 +13,16 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-echo "-- package.sh builds the pkg through shipyard's seams, on any host: never pkgbuild or productbuild"
-grep -q '^sh "\$SHIPYARD/build_component_pkg.sh" ' package.sh || fail "package.sh does not build its component with shipyard's build_component_pkg.sh"
-grep -q '^sh "\$SHIPYARD/set_install_floor.sh" ' package.sh || fail "package.sh does not wrap its component with shipyard's set_install_floor.sh"
-if grep -v '^[[:space:]]*#' package.sh | grep -Eq '(^|[^[:alnum:]_-])(pkgbuild|productbuild)([^[:alnum:]_-]|$)'; then
-  fail "package.sh runs pkgbuild or productbuild: $(grep -v '^[[:space:]]*#' package.sh | grep -E 'pkgbuild|productbuild')"
-fi
-head -n 2 package.sh | grep -q '^# platform: host-agnostic' || fail "package.sh does not declare itself host-agnostic"
+echo "-- both packagers use shipyard's seams on any host"
+for packager in package.sh package-toolchain.sh; do
+  for seam in build_component_pkg set_install_floor; do
+    grep -qF "sh \"\$SHIPYARD/$seam.sh\" " "$packager" || fail "$packager does not use shipyard's $seam.sh"
+  done
+  if grep -v '^[[:space:]]*#' "$packager" | grep -Eq '(^|[^[:alnum:]_-])(pkgbuild|productbuild)([^[:alnum:]_-]|$)'; then
+    fail "$packager runs pkgbuild or productbuild"
+  fi
+  head -n 2 "$packager" | grep -q '^# platform: host-agnostic' || fail "$packager does not declare itself host-agnostic"
+done
 
 command -v pkgutil >/dev/null 2>&1 || { echo "no pkgutil (not macOS) -- skipping the rest"; exit 77; }
 . "$REPO/msc.sh"

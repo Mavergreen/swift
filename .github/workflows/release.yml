@@ -558,7 +558,7 @@ jobs:
   # release is signed and checked as a whole (mavergreen-clang's collect).
   collect:
     needs: [version, build, build-cross]
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     outputs:
       version: ${{ needs.version.outputs.version }}
       publish: ${{ needs.version.outputs.publish }}
@@ -645,7 +645,13 @@ jobs:
       # asks about.
       - name: Artifact conformance
         if: needs.version.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          # Conformance only reads Mach-O. Fetch the pinned readers without wiring a build SDK.
+          . ./pins.env
+          CL="$(sh "$SHIPYARD_SCRIPTS/fetch_product_tar.sh" clang22 "$CLANG22_VERSION" "$RUNNER_TEMP/clang22")"
+          export LIPO="$CL/bin/llvm-lipo" OTOOL="$CL/bin/llvm-otool" NM="$CL/bin/llvm-nm" AR="$CL/bin/llvm-ar"
           sh "$SHIPYARD_SCRIPTS/artifact-facts.sh" dist "${{ needs.version.outputs.version }}" \
             | sh "$SHIPYARD_SCRIPTS/check-artifact-conformance.sh"
           # Behavior gate: a client on the previous release must SEE this as an upgrade -- a numeric

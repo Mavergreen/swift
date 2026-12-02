@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: macOS-only -- pkgbuild builds, and pkgutil expands, the pkg under test; PlistBuddy reads its manifest
+# platform: macOS-only -- pkgutil and lsbom inspect the pkg, and PlistBuddy reads its manifest
 # usage: sh tests/package-toolchain-test.sh   (from the repo root, as run-repo-tests.sh runs it)
 #   Stages a fake build with scripts/stage-toolchain.sh -- so the payload's bin/ is the one a release
 #   stages, and a new entry there cannot be exported unnoticed -- packages it with package-toolchain.sh,
@@ -15,7 +15,7 @@
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO"
-command -v pkgbuild >/dev/null 2>&1 || { echo "no pkgbuild (not macOS) -- skipping"; exit 77; }
+command -v pkgutil >/dev/null 2>&1 || { echo "no pkgutil (not macOS) -- skipping"; exit 77; }
 . "$REPO/msc.sh"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 T="$(mktemp -d "${TMPDIR:-/tmp}/package-toolchain.XXXXXX")"
