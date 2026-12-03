@@ -20,12 +20,22 @@
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
-( . "$REPO/msc.sh" ) >/dev/null 2>&1 || { echo "no shipyard -- skipping"; exit 77; }
+. "$REPO/msc.sh" >/dev/null 2>&1 || { echo "no shipyard -- skipping"; exit 77; }
 T="$(mktemp -d "${TMPDIR:-/tmp}/stage-toolchain.XXXXXX")"
 trap 'rm -rf "$T"' EXIT
 W="$T/work"
 . "$REPO/tests/lib/fake-toolchain-build.sh"
 fake_toolchain_build "$W"
+
+# Run the existing staging cases with the packaged materializer, then exercise Linux separately.
+mkdir -p "$T/hostbin"
+cat > "$T/hostbin/uname" <<'F'
+#!/bin/sh
+[ "${1:-}" != -s ] || { echo "${STAGE_TEST_PLATFORM:-Darwin}"; exit 0; }
+exec /usr/bin/uname "$@"
+F
+chmod +x "$T/hostbin/uname"
+PATH="$T/hostbin:$PATH"; export PATH
 
 echo "-- refuses an empty out-dir, or / by any name, before writing anything"
 # Every command that writes is faked (and fails), so a regressed guard fails this test instead of
@@ -259,4 +269,28 @@ done
 [ "$(readlink "$T/xout/$X/lib/swift/clang")" = ../clang/21 ] || fail "cross lib/swift/clang is not a link to ../clang/21"
 [ "$(readlink "$T/xout/$X/bin/clang++")" = clang ] || fail "cross bin/clang++ is not a link to clang"
 [ -x "$T/xout/$X/bin/swiftc" ] || fail "cross swiftc not executable"
+
+echo "-- Linux gets the stamp from the host materializer and stages the target executable"
+mkdir -p "$T/linux-shipyard" "$T/recaulk-cache/$RECAULK_VERSION"
+cp "$SHIPYARD_SCRIPTS/fetch_sdk.sh" "$SHIPYARD_SCRIPTS/mavericks_fetch.sh" "$SHIPYARD_SCRIPTS/sdk-pins.sh" "$T/linux-shipyard/"
+cp -R "$W/recaulk" "$T/recaulk-cache/$RECAULK_VERSION/recaulk"
+: > "$T/recaulk-cache/$RECAULK_VERSION/recaulk/share/recaulk/image-local-shadows.txt"
+fake_recaulk_materialize > "$T/linux-materializer"
+cat > "$T/linux-shipyard/fetch_product_tar.sh" <<'F'
+#!/bin/sh
+set -eu
+[ "$1:$2" = "recaulk:$STAGE_TEST_RECAULK_VERSION" ]
+mkdir -p "$3/bin"
+cp "$STAGE_TEST_LINUX_MATERIALIZER" "$3/bin/recaulk-materialize"
+chmod +x "$3/bin/recaulk-materialize"
+printf '%s\n' "$3"
+F
+# The target-only materializer refuses to run in the staging process.
+printf '%s\n' '#!/bin/sh' 'exit 99' > "$W/recaulk/bin/recaulk-materialize"
+STAGE_TEST_PLATFORM=Linux STAGE_TEST_RECAULK_VERSION="$RECAULK_VERSION" STAGE_TEST_LINUX_MATERIALIZER="$T/linux-materializer" \
+  SHIPYARD_SCRIPTS="$T/linux-shipyard" MAVERGREEN_RECAULK_CACHE="$T/recaulk-cache" SWIFT_WORK="$W" \
+  sh "$REPO/scripts/stage-toolchain.sh" --recaulk "$W/recaulk" "$T/linux" || fail "Linux could not stage the target payload"
+LSV="$T/linux/$P/lib/swift/sdk-view"
+cmp -s "$W/recaulk/bin/recaulk-materialize" "$LSV/bin/recaulk-materialize" || fail "Linux replaced the packaged target materializer"
+cmp -s "$SV/swift-foundation.stamp" "$LSV/swift-foundation.stamp" || fail "Linux changed the SDK view stamp"
 echo "PASS"

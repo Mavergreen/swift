@@ -131,6 +131,14 @@ RK_V="$(sed -n '/<key>version<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' "
 [ "$RK_V" = "$RECAULK_VERSION" ] || {
   echo "stage-toolchain: $RECAULK is Recaulk ${RK_V:-of no version}, not pins.env's $RECAULK_VERSION" >&2; exit 1; }
 
+# The packaged materializer runs on the target. Linux computes the same stamp with the pinned
+# host executable and the recipes and profiles staged below.
+LINUX_MATERIALIZER=""
+if [ "$(uname -s)" = Linux ]; then
+  LINUX_MATERIALIZER="$(sh "$HERE/fetch-recaulk.sh" --materializer)" \
+    || { echo "stage-toolchain: could not fetch Recaulk $RECAULK_VERSION's Linux materializer" >&2; exit 1; }
+fi
+
 P="$OUT/usr/local/mavergreen/$TH_PRODUCT"
 rm -rf "$OUT/usr"
 CLANG_V="$(basename "$(dirname "$CLANG_INC")")"
@@ -193,9 +201,10 @@ SV="$(cd "$P/lib/swift/sdk-view" && pwd -P)"   # absolute: the tool refuses rela
 cp "$RECAULK/bin/recaulk-materialize" "$SV/bin/recaulk-materialize"
 cp "$RECAULK/share/sdk-metadata/recipes.json" "$RECAULK/share/sdk-metadata/profiles.json" "$SV/share/sdk-metadata/"
 chmod 755 "$SV/bin/recaulk-materialize"
-"$SV/bin/recaulk-materialize" --print-stamp --profile "$SDK_VIEW_PROFILE" --recipes "$SV/share/sdk-metadata/recipes.json" \
+MATERIALIZER="${LINUX_MATERIALIZER:-$SV/bin/recaulk-materialize}"
+"$MATERIALIZER" --print-stamp --profile "$SDK_VIEW_PROFILE" --recipes "$SV/share/sdk-metadata/recipes.json" \
   --profiles "$SV/share/sdk-metadata/profiles.json" > "$SV/$SDK_VIEW_PROFILE.stamp" && [ -s "$SV/$SDK_VIEW_PROFILE.stamp" ] \
-  || { echo "stage-toolchain: $SV/bin/recaulk-materialize printed no stamp for the profile $SDK_VIEW_PROFILE" >&2; exit 1; }
+  || { echo "stage-toolchain: $MATERIALIZER printed no stamp for the profile $SDK_VIEW_PROFILE" >&2; exit 1; }
 # shellcheck disable=SC2086  # space-free paths: lib.sh refuses a build root with whitespace
 if [ -n "$APINOTES" ]; then mkdir -p "$P/lib/swift/apinotes" && cp $APINOTES "$P/lib/swift/apinotes/"; fi
 cp "$SB/share/swift/compatibility-symbols" "$P/share/swift/"
