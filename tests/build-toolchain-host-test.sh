@@ -34,8 +34,8 @@
 #   prefix build.sh takes as SWIFT_HOST_TOOLCHAIN, with the seed's libswiftCore.so and its own dsymutil, and refuses a clang whose
 #   default triple (read without its cfgs), or a swift-frontend whose default target, is not
 #   x86_64-apple-macosx10.9; its OK line says when it has no builtins; --stop-after llvm builds LLVM, clang, lld and
-#   dsymutil and stops, saying so, and any other --stop-after is refused before anything runs. --host linux on Darwin, and any other host on Linux, is
-#   refused before anything runs.
+#   dsymutil and stops, saying so. Linux --host arm64 --stop-after llvm uses clang22 and native TableGen
+#   without a Darwin seed. Unsupported host and stop combinations are refused before anything runs.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -71,7 +71,7 @@ REAL_SHIPYARD="$(. "$REPO/msc.sh" 2>/dev/null && echo "$SHIPYARD")" || { echo "n
 mkdir -p "$T/bin" "$T/shipyard"
 for P in "$T/clang22" "$T/clang22n"; do
   mkdir -p "$P/bin"
-  for t in clang clang++ ld64.lld llvm-ar llvm-ranlib llvm-libtool-darwin llvm-lipo llvm-nm llvm-strings; do printf '#!/bin/sh\n' > "$P/bin/$t"; done
+  for t in clang clang++ ld64.lld llvm-ar llvm-ranlib llvm-libtool-darwin llvm-install-name-tool llvm-strip llvm-lipo llvm-nm llvm-strings; do printf '#!/bin/sh\n' > "$P/bin/$t"; done
   chmod +x "$P/bin/"*
 done
 cat > "$T/shipyard/fetch_pinned_source.sh" <<F
@@ -554,7 +554,22 @@ for bad in "--stop-after swift" "--stop-after"; do
   [ ! -s "$T/linuxbadstop.log" ] || fail "'$bad' ran [$(head -1 "$T/linuxbadstop.log")] before refusing"
 done
 
-echo "-- --host linux on Darwin, and any other host on Linux, is refused before anything runs"
+echo "-- Linux can cross-build the arm64 LLVM tools without running a Darwin executable"
+mv "$W/toolchain/usr/bin/swiftc" "$T/arm64-swiftc"
+(export FAKE_UNAME=Linux; run linuxarm64 modern --host arm64 --stop-after llvm) \
+  || fail "the arm64 LLVM cross-build failed: $(cat "$T/linuxarm64.out")"
+mv "$T/arm64-swiftc" "$W/toolchain/usr/bin/swiftc"
+has linuxarm64 "  -DCMAKE_SYSTEM_NAME=Darwin"
+has linuxarm64 "  -DCMAKE_CXX_COMPILER_TARGET=arm64-apple-macos11.0"
+has linuxarm64 "  -DCMAKE_LIBTOOL=<T>/clang22/bin/llvm-libtool-darwin"
+has linuxarm64 "  -DLLVM_TABLEGEN=<T>/w/llvm-build/bin/llvm-tblgen"
+has linuxarm64 "  -DLLVM_DEFAULT_TARGET_TRIPLE=x86_64-apple-macosx10.9"
+has linuxarm64 "  <T>/w/llvm-arm64"
+has linuxarm64 "guard ALLOW=arm64 LIPO=<T>/clang22/bin/llvm-lipo OTOOL=<T>/clang22/bin/llvm-otool NM=<T>/clang22/bin/llvm-nm STRINGS=<T>/clang22/bin/llvm-strings <T>/w/llvm-arm64/bin/lld <T>/w/llvm-arm64/bin/clang <T>/w/llvm-arm64/bin/dsymutil"
+lacks linuxarm64 "fetch-linux-seed"
+lacks linuxarm64 "  <T>/w/swift-arm64"
+
+echo "-- --host linux on Darwin and unsupported Linux combinations are refused before anything runs"
 rc=0; run linuxmac modern --host linux || rc=$?
 [ "$rc" -eq 2 ] || fail "--host linux on Darwin: exit $rc, not 2: $(cat "$T/linuxmac.out")"
 grep -qx 'FAIL: --host linux builds on Linux' "$T/linuxmac.out" || fail "linuxmac: $(cat "$T/linuxmac.out")"
@@ -562,7 +577,7 @@ grep -qx 'FAIL: --host linux builds on Linux' "$T/linuxmac.out" || fail "linuxma
 for h in "" "--host x86_64" "--host arm64"; do
   rc=0; (export FAKE_UNAME=Linux; run linuxother modern $h) || rc=$?
   [ "$rc" -eq 2 ] || fail "'$h' on Linux: exit $rc, not 2: $(cat "$T/linuxother.out")"
-  grep -qx 'FAIL: on Linux, --host linux is the only host' "$T/linuxother.out" || fail "linuxother '$h': $(cat "$T/linuxother.out")"
+  grep -qx 'FAIL: on Linux, use --host linux or --host arm64 --stop-after llvm' "$T/linuxother.out" || fail "linuxother '$h': $(cat "$T/linuxother.out")"
   [ ! -s "$T/linuxother.log" ] || fail "'$h' on Linux ran [$(head -1 "$T/linuxother.log")] before refusing"
 done
 

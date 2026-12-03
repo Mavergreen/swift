@@ -39,7 +39,7 @@
 # forced to LLVM_SHA and its repository (Swift's own, which reaches no shipped byte, is off). Run after build-llvm.sh (and, for arm64, mirror-toolchain.sh and build.sh;
 # for linux, build-builtins.sh, whose archive the prefix carries).
 # --stop-after llvm stops once step 1's LLVM, clang, lld and dsymutil are built; run again without it, over the same
-# build root, to build the rest.
+# build root, to build the rest. On Linux, --host arm64 requires --stop-after llvm.
 # STAGE_HOST=<host> scripts/stage-toolchain.sh lays the results out as that toolchain's pkg payload.
 # MAVERICKS_USE_CCACHE=1 compiles through ccache (CI sets it). Env: MAVERICKS_BUILD_ROOT, SWIFT_WORK, JOBS,
 # MAVERICKS_USE_CCACHE, MAVERICKS_MODE, SWIFT_HOST_TOOLCHAIN, SWIFT_INSTALLED_TOOLCHAIN (mavericks mode's default
@@ -57,10 +57,11 @@ while [ $# -gt 0 ]; do
     *) echo "$USAGE" >&2; exit 2 ;;
   esac
 done
-case "$(uname -s):$HOST" in
-  Linux:linux) ;;
-  Linux:*) echo "FAIL: on Linux, --host linux is the only host" >&2; exit 2 ;;
-  *:linux) echo "FAIL: --host linux builds on Linux" >&2; exit 2 ;;
+BUILDER="$(uname -s)"
+case "$BUILDER:$HOST:$STOP_AFTER" in
+  Linux:linux:*|Linux:arm64:llvm) ;;
+  Linux:*) echo "FAIL: on Linux, use --host linux or --host arm64 --stop-after llvm" >&2; exit 2 ;;
+  *:linux:*) echo "FAIL: --host linux builds on Linux" >&2; exit 2 ;;
 esac
 HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/pins.env"
@@ -85,8 +86,8 @@ esac
 # these toolchains build for. Their clang defaults to lld (CLANG_DEFAULT_LINKER), for which the version
 # changes nothing, and `-fuse-ld=ld` on 10.9 gets the flags that ld understands. (lib.sh's HOST_LINK_VERSION.)
 W="${SWIFT_WORK:-$SWIFT_BUILD/work}"; mkdir -p "$W"; cd "$W"
-case "$HOST" in
-  linux) JOBS="${JOBS:-$(nproc)}" ;;
+case "$BUILDER" in
+  Linux) JOBS="${JOBS:-$(nproc)}" ;;
   *) JOBS="${JOBS:-$(sysctl -n hw.ncpu)}" ;;
 esac
 LAUNCHER=""
@@ -123,7 +124,14 @@ x86_64)
   HOST_STAMP="$(host_swiftc_stamp "$HTC")" || { echo "FAIL: cannot stamp the host toolchain at $HTC"; exit 1; }
   ;;
 arm64)
-  [ -x "$TC/bin/swiftc" ] || { echo "FAIL: no host swiftc -- run ./build.sh"; exit 1; }
+  if [ "$BUILDER" = Linux ]; then
+    X="$(clang22_prefix cross "$HERE")/bin" || { echo "FAIL: no usable Linux mavericks-clang-22"; exit 1; }
+    for tool in llvm-libtool-darwin llvm-install-name-tool llvm-strip; do
+      [ -x "$X/$tool" ] || { echo "FAIL: no $X/$tool in the pinned clang22 release"; exit 1; }
+    done
+  else
+    [ -x "$TC/bin/swiftc" ] || { echo "FAIL: no host swiftc -- run ./build.sh"; exit 1; }
+  fi
   ;;
 linux)
   # platform: Linux's lib/Basic finds libuuid through pkg-config (FindUUID.cmake's pkg_check_modules).
@@ -180,9 +188,24 @@ x86_cmake() {
     "-DCMAKE_IGNORE_PREFIX_PATH=/opt/pkg;/opt/homebrew;/usr/local;/opt/local;/sw" \
     "$@"
 }
-# The arm64 host: Apple's clang (the runner's Command Line Tools), the pinned MacOSX11.3.sdk, macOS 11.0,
-# arm64 alone, and nothing cross-compiled -- the configuration closest to upstream's own.
+# The arm64 compiler builds against the pinned MacOSX11.3.sdk. For a Linux build, the C/C++ driver
+# uses the SDK's libc++ and the Mach-O LLVM tools from the pinned clang22 release.
 host_cmake() {
+  if [ "$BUILDER" = Linux ]; then
+    LD_FLAGS="-fuse-ld=lld --ld-path=$X/ld64.lld"
+    shipyard_cmake -G Ninja $LAUNCHER -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_SYSTEM_NAME=Darwin -DCMAKE_SYSTEM_PROCESSOR=arm64 -DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER \
+      -DCMAKE_C_COMPILER="$X/clang" -DCMAKE_CXX_COMPILER="$X/clang++" \
+      -DCMAKE_C_COMPILER_TARGET=arm64-apple-macos11.0 -DCMAKE_CXX_COMPILER_TARGET=arm64-apple-macos11.0 \
+      -DCMAKE_C_FLAGS=--no-default-config "-DCMAKE_CXX_FLAGS=--no-default-config -nostdinc++ -isystem $SDK113/usr/include/c++/v1" \
+      "-DCMAKE_EXE_LINKER_FLAGS=$LD_FLAGS" "-DCMAKE_SHARED_LINKER_FLAGS=$LD_FLAGS" "-DCMAKE_MODULE_LINKER_FLAGS=$LD_FLAGS" \
+      -DCMAKE_AR="$X/llvm-ar" -DCMAKE_RANLIB="$X/llvm-ranlib" -DCMAKE_LIBTOOL="$X/llvm-libtool-darwin" \
+      -DCMAKE_NM="$X/llvm-nm" -DCMAKE_INSTALL_NAME_TOOL="$X/llvm-install-name-tool" $(apple_probe_answers "$X") \
+      -DCMAKE_OSX_SYSROOT="$SDK113" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DCMAKE_OSX_ARCHITECTURES=arm64 \
+      "-DCMAKE_IGNORE_PREFIX_PATH=/opt/pkg;/opt/homebrew;/usr/local;/opt/local;/sw" \
+      "$@"
+    return
+  fi
   shipyard_cmake -G Ninja $LAUNCHER -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
     -DCMAKE_OSX_SYSROOT="$SDK113" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DCMAKE_OSX_ARCHITECTURES=arm64 \
@@ -198,8 +221,12 @@ linux_cmake() {
     "$@"
 }
 
-if [ "$HOST" = linux ]; then LLVM_SRC="$LLVM_SRC
-$SEED_STAMP"; fi
+case "$BUILDER:$HOST" in
+  Linux:linux) LLVM_SRC="$LLVM_SRC
+$SEED_STAMP" ;;
+  Linux:arm64) LLVM_SRC="$LLVM_SRC
+linux-arm64 clang22 $CLANG22_VERSION" ;;
+esac
 reuse_build_dir "$L" "$LLVM_SRC" || exit 1
 case "$HOST" in
 x86_64)
@@ -220,12 +247,18 @@ x86_64)
   ;;
 arm64)
   # X86 alone, as in the native toolchain, so the two compilers carry the same code generator: the
-  # toolchain emits nothing else, and no part of it needs AArch64 to build or run. TableGen is
-  # build-llvm.sh's (an arm64 program either way). CMAKE_LINKER names an lld only so that clang takes
-  # HOST_LINK_VERSION as given: Apple's clang links this build either way.
-  echo "==> 1. LLVM + clang + lld for an arm64 / macOS 11.0 host (Apple clang, $SDK113)"
+  # toolchain emits nothing else. TableGen and the linker named for clang's version probe
+  # come from build-llvm.sh and run on the build machine.
+  ARM64_CC="Apple clang"
+  if [ "$BUILDER" = Linux ]; then
+    ARM64_CC="$X/clang"
+    set -- -DLLVM_HOST_TRIPLE=arm64-apple-macosx11.0
+  else
+    set --
+  fi
+  echo "==> 1. LLVM + clang + lld for an arm64 / macOS 11.0 host ($ARM64_CC, $SDK113)"
   host_cmake -S llvm-project/llvm -B "$L" \
-    -DLLVM_DEFAULT_TARGET_TRIPLE=x86_64-apple-macosx10.9 \
+    "$@" -DLLVM_DEFAULT_TARGET_TRIPLE=x86_64-apple-macosx10.9 \
     -DLLVM_TABLEGEN="$NATIVE/bin/llvm-tblgen" -DCLANG_TABLEGEN="$NATIVE/bin/clang-tblgen" \
     -DLLVM_NATIVE_TOOL_DIR="$NATIVE/bin" \
     "-DLLVM_ENABLE_PROJECTS=clang;lld" -DLLVM_ENABLE_RUNTIMES= -DLLVM_TARGETS_TO_BUILD=X86 \
@@ -257,6 +290,13 @@ ninja -C "$L" -j "$JOBS" llvm-libraries clang-libraries clang-resource-headers l
 # spec: release.yml's linux-compiler-llvm job -- a cold Linux build is longer than one CI job may run, so CI builds
 #       LLVM in one job and the rest in the next, which runs this again without --stop-after over the same dirs.
 if [ "$STOP_AFTER" = llvm ]; then
+  if [ "$BUILDER:$HOST" = Linux:arm64 ]; then
+    MAVERICKS_ALLOW_ARCHS=arm64 MAVERICKS_DEVIATIONS_ROOT="$HERE" \
+      OTOOL="$X/llvm-otool" LIPO="$X/llvm-lipo" NM="$X/llvm-nm" STRINGS="$X/llvm-strings" \
+      sh "$HERE/scripts/guard.sh" "$L/bin/lld" "$L/bin/clang" "$L/bin/dsymutil"
+    echo "OK: arm64 Mach-O LLVM tools at $L"
+    exit 0
+  fi
   echo "OK: LLVM, clang, lld and dsymutil for the $HOST host at $L; build-toolchain.sh without --stop-after finishes the compiler"
   exit 0
 fi
