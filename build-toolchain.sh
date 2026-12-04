@@ -39,7 +39,7 @@
 # forced to LLVM_SHA and its repository (Swift's own, which reaches no shipped byte, is off). Run after build-llvm.sh (and, for arm64, mirror-toolchain.sh and build.sh;
 # for linux, build-builtins.sh, whose archive the prefix carries).
 # --stop-after llvm stops once step 1's LLVM, clang, lld and dsymutil are built; run again without it, over the same
-# build root, to build the rest. On Linux, Darwin hosts require --stop-after llvm.
+# build root, to build the rest. On Linux, x86_64 requires --stop-after llvm. The arm64 frontend also needs the completed --host linux build.
 # STAGE_HOST=<host> scripts/stage-toolchain.sh lays the results out as that toolchain's pkg payload.
 # MAVERICKS_USE_CCACHE=1 compiles through ccache (CI sets it). Env: MAVERICKS_BUILD_ROOT, SWIFT_WORK, JOBS,
 # MAVERICKS_USE_CCACHE, MAVERICKS_MODE, SWIFT_HOST_TOOLCHAIN, SWIFT_INSTALLED_TOOLCHAIN (mavericks mode's default
@@ -59,8 +59,8 @@ while [ $# -gt 0 ]; do
 done
 BUILDER="$(uname -s)"
 case "$BUILDER:$HOST:$STOP_AFTER" in
-  Linux:linux:*|Linux:arm64:llvm|Linux:x86_64:llvm) ;;
-  Linux:*) echo "FAIL: on Linux, use --host linux or a Darwin host with --stop-after llvm" >&2; exit 2 ;;
+  Linux:linux:*|Linux:arm64:*|Linux:x86_64:llvm) ;;
+  Linux:*) echo "FAIL: on Linux, use --host linux, --host arm64, or --host x86_64 --stop-after llvm" >&2; exit 2 ;;
   *:linux:*) echo "FAIL: --host linux builds on Linux" >&2; exit 2 ;;
 esac
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -332,6 +332,31 @@ if [ "$STOP_AFTER" = llvm ]; then
   exit 0
 fi
 
+if [ "$BUILDER:$HOST" = Linux:arm64 ]; then
+  # These programs execute on the build machine. The arm64 tools in $L never do.
+  HOST_SWIFT_TOOLS="$W/swift-linux/bin"
+  for tool in swift-compatibility-symbols swift-def-to-strings-converter swift-serialize-diagnostics; do
+    [ -x "$HOST_SWIFT_TOOLS/$tool" ] || { echo "FAIL: missing $HOST_SWIFT_TOOLS/$tool -- run ./build-toolchain.sh --host linux" >&2; exit 1; }
+  done
+  LIN_SWIFT="$(sh "$HERE/fetch-linux-seed.sh" "$W/linux-seed-arm64")" || { echo "FAIL: could not fetch the swift.org Linux seed" >&2; exit 1; }
+  DARWIN_USR="$(bash "$HERE/fetch-darwin-seed-resources.sh")" || { echo "FAIL: could not obtain the pinned Darwin Swift resources" >&2; exit 1; }
+  TC="$W/swift-host-arm64"
+  mkdir -p "$TC/bin" "$TC/lib"
+  ln -sfn "$DARWIN_USR/lib/swift" "$TC/lib/swift"
+  cat > "$TC/bin/swiftc" <<'BOOTSTRAP'
+#!/bin/sh
+set -eu
+case " $* " in
+  *' -version '*|*' --version '*) exec "$LIN_SWIFT/bin/swiftc" "$@" ;;
+esac
+exec "$LIN_SWIFT/bin/swiftc" -target arm64-apple-macos11.0 -sdk "$SDK113" \
+  -resource-dir "$DARWIN_USR/lib/swift" -tools-directory "$LIN_SWIFT/bin" -use-ld=lld \
+  -Xclang-linker "--ld-path=$X/ld64.lld" -Xclang-linker -Wl,-platform_version,macos,11.0,11.3 "$@"
+BOOTSTRAP
+  chmod +x "$TC/bin/swiftc"
+  export LIN_SWIFT DARWIN_USR SDK113 X
+fi
+
 echo "==> 2. swift-cmark"
 check_release_pin swift-cmark "$CMARK_SWIFT_RELEASE" "$CMARK_TAG" "$CMARK_SHA" "$CMARK_REPO_URL"
 fetch_source cmark "$CMARK_REPO_URL" "$CMARK_SHA" "$CMARK_TARBALL_SHA256" CMARK_TARBALL_SHA256 || exit 1
@@ -379,8 +404,12 @@ fi
 # The native helpers compile the compiler's source against LLVM's headers; the Swift build, those and cmark's.
 HELPERS_SRC="$(source_stamp "$SC" llvm-project)" || exit 1
 SWIFT_SRC="$(source_stamp "$SC" llvm-project cmark)" || exit 1
-if [ "$HOST" = linux ]; then SWIFT_SRC="$SWIFT_SRC
-$SEED_STAMP"; fi
+case "$BUILDER:$HOST" in
+  Linux:linux) SWIFT_SRC="$SWIFT_SRC
+$SEED_STAMP" ;;
+  Linux:arm64) SWIFT_SRC="$SWIFT_SRC
+linux-arm64 clang22 $CLANG22_VERSION seed $LINUX_SEED_SHA256 resources $DARWIN_SEED_PKG_SHA256" ;;
+esac
 
 if [ "$HOST:$MODE" = x86_64:modern ]; then
   echo "==> 4. native helper tools (the builder runs these while building the compiler)"
@@ -390,6 +419,8 @@ if [ "$HOST:$MODE" = x86_64:modern ]; then
     -DLLVM_DIR="$NATIVE/lib/cmake/llvm" -DSWIFT_SOURCE_DIR="$W/$SC"
   printf '%s\n' "$HELPERS_SRC" > "$W/native-helpers/mavergreen-inputs.stamp"
   ninja -C "$W/native-helpers"
+elif [ "$BUILDER:$HOST" = Linux:arm64 ]; then
+  echo "==> 4. Swift build helpers from the Linux frontend build"
 else
   echo "==> 4. no native helper tools: this build runs the helpers it builds"
 fi
@@ -453,8 +484,16 @@ arm64)
   # the interface sub-build inherit it, which it otherwise drops (spike blocker 2). No
   # -runtime-compatibility-version none: this frontend runs on the OS's /usr/lib/swift, so the swift.org
   # compatibility shims link as upstream intends.
+  SDK_FLAGS="-sdk;$SDK113;-Xcc;-D_LIBCPP_DISABLE_AVAILABILITY;-Xfrontend;-strict-implicit-module-context"
+  set --
+  if [ "$BUILDER" = Linux ]; then
+    SDK_FLAGS="$SDK_FLAGS;-resource-dir;$DARWIN_USR/lib/swift;-Xcc;-I$SDK113/usr/include/c++/v1;-module-cache-path;$W/swift-arm64-modcache"
+    set -- -DCMAKE_Swift_COMPILER_TARGET=arm64-apple-macos11.0 -DSWIFT_LIPO="$X/llvm-lipo" \
+      -DSWIFT_NATIVE_LLVM_TOOLS_PATH="$NATIVE/bin" -DSWIFT_NATIVE_CLANG_TOOLS_PATH="$X" \
+      -DSWIFT_NATIVE_SWIFT_TOOLS_PATH="$HOST_SWIFT_TOOLS"
+  fi
   host_cmake -S "$SC" -B "$S" \
-    -DCMAKE_Swift_COMPILER="$TC/bin/swiftc" \
+    -DCMAKE_Swift_COMPILER="$TC/bin/swiftc" "$@" \
     -DLLVM_DIR="$L/lib/cmake/llvm" -DClang_DIR="$L/lib/cmake/clang" \
     -DLLVM_BUILD_LIBRARY_DIR="$L/lib" -DLLVM_BUILD_BINARY_DIR="$L" \
     -DLLVM_BUILD_MAIN_SRC_DIR="$W/llvm-project/llvm" -DLLVM_MAIN_SRC_DIR="$W/llvm-project/llvm" \
@@ -466,7 +505,7 @@ arm64)
     -DSWIFT_PRIMARY_VARIANT_SDK=OSX -DSWIFT_PRIMARY_VARIANT_ARCH=arm64 \
     -DSWIFT_SDKS=OSX -DSWIFT_DARWIN_SUPPORTED_ARCHS=arm64 \
     -DSWIFT_DARWIN_DEPLOYMENT_VERSION_OSX=11.0 -DSWIFT_SDK_OSX_PATH="$SDK113" \
-    "-DSWIFT_COMPILER_SOURCES_SDK_FLAGS=-sdk;$SDK113;-Xcc;-D_LIBCPP_DISABLE_AVAILABILITY;-Xfrontend;-strict-implicit-module-context" \
+    "-DSWIFT_COMPILER_SOURCES_SDK_FLAGS=$SDK_FLAGS" \
     -DSWIFT_INCLUDE_TOOLS=ON -DSWIFT_BUILD_STDLIB=OFF -DSWIFT_BUILD_DYNAMIC_STDLIB=OFF -DSWIFT_BUILD_STATIC_STDLIB=OFF \
     -DSWIFT_BUILD_SDK_OVERLAY=OFF -DSWIFT_BUILD_DYNAMIC_SDK_OVERLAY=OFF -DSWIFT_BUILD_STATIC_SDK_OVERLAY=OFF \
     -DSWIFT_BUILD_REMOTE_MIRROR=OFF -DSWIFT_BUILD_SOURCEKIT=OFF -DSWIFT_BUILD_SWIFT_SYNTAX=OFF \
@@ -521,8 +560,8 @@ ninja -C "$S" -j "$JOBS" swift-frontend
 # platform: OS X 10.9 has no dyld_info (nor, without the Command Line Tools, an xcrun to find one); there
 #           lib.sh's readers fall back to OTOOL, clang22's llvm-otool.
 DI=""
-# platform: guarded macOS-only call -- --host linux is the only host on Linux (checked above), so a modern-mode build of any other host is a Mac
-if [ "$MODE" = modern ] && [ "$HOST" != linux ]; then DI="$(xcrun -f dyld_info 2>/dev/null || :)"; fi
+# platform: guarded macOS-only call
+if [ "$BUILDER:$MODE" = Darwin:modern ]; then DI="$(xcrun -f dyld_info 2>/dev/null || :)"; fi
 case "$HOST" in
 x86_64)
   echo "==> 6. check: minOS and SDK $DEPLOYMENT, 10.9-safe imports, the frontend's own rpath"
@@ -541,11 +580,18 @@ x86_64)
   ;;
 arm64)
   echo "==> 6. check: arm64 at minOS 11.0 / SDK 11.3, the OS's Swift runtime, and only macOS 11 imports"
+  if [ "$BUILDER" = Linux ]; then
+    OTOOL="$X/llvm-otool"; LIPO="$X/llvm-lipo"; NM="$X/llvm-nm"; STRINGS="$X/llvm-strings"
+    SWIFT_AUDIT_LLVM_BIN="$X"
+    export OTOOL LIPO NM STRINGS SWIFT_AUDIT_LLVM_BIN
+    DEPS="$("$OTOOL" -L "$S/bin/swift-frontend")" || { echo "FAIL: cannot read swift-frontend's dependents" >&2; exit 1; }
+    DEPS="$(printf '%s\n' "$DEPS" | sed -n 's/^[[:space:]]*\([^[:space:]]*\.dylib\)[[:space:]].*/ \1/p')"
+  else
+    DEPS="$("$DI" -dependents "$S/bin/swift-frontend")" || { echo "FAIL: cannot read swift-frontend's dependents" >&2; exit 1; }
+  fi
   # The guard holds each to arm64 alone and the family's arm64 pin (sdk-pins.sh: minos 11.0, sdk 11.3).
   MAVERICKS_ALLOW_ARCHS=arm64 MAVERICKS_DEVIATIONS_ROOT="$HERE" sh "$HERE/scripts/guard.sh" \
     "$S/bin/swift-frontend" "$L/bin/lld" "$L/bin/clang" "$L/bin/dsymutil"
-  # Captured before any test: a reader that failed must fail the check, not read as "no such load".
-  DEPS="$("$DI" -dependents "$S/bin/swift-frontend")" || { echo "FAIL: cannot read swift-frontend's dependents"; exit 1; }
   RPATHS="$(DYLDINFO="$DI" macho_rpaths "$S/bin/swift-frontend")" || { echo "FAIL: cannot read swift-frontend's rpaths"; exit 1; }
   printf '%s\n' "$DEPS" | grep -q ' /usr/lib/swift/libswiftCore\.dylib$' \
     || { echo "FAIL: swift-frontend does not load the OS's /usr/lib/swift/libswiftCore.dylib"; exit 1; }

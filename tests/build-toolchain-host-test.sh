@@ -68,6 +68,8 @@ chmod +x "$T/seed/usr/bin/"*; echo seedcore > "$T/seed/usr/lib/swift/linux/libsw
 printf '#!/bin/sh\necho "%s/clang22"\n' "$T" > "$R/fetch-clang22.sh"
 printf '#!/bin/sh\necho "guard ALLOW=${MAVERICKS_ALLOW_ARCHS:-} LIPO=${LIPO:-} OTOOL=${OTOOL:-} NM=${NM:-} STRINGS=${STRINGS:-} $*" >> "%s/log"\n' "$T" > "$R/scripts/guard.sh"
 REAL_SHIPYARD="$(. "$REPO/msc.sh" 2>/dev/null && echo "$SHIPYARD")" || { echo "no shipyard -- skipping"; exit 77; }
+printf '#!/bin/sh\necho "fetch-darwin-resources" >> "%s/log"\necho "%s/darwin/usr"\n' "$T" "$T" > "$R/fetch-darwin-seed-resources.sh"
+mkdir -p "$T/darwin/usr/lib/swift"
 mkdir -p "$T/bin" "$T/shipyard"
 for P in "$T/clang22" "$T/clang22n"; do
   mkdir -p "$P/bin"
@@ -193,10 +195,15 @@ F
 # never run.
 cat > "$T/llvm-otool" <<'F'
 #!/bin/sh
+if [ "$1" = -L ]; then
+  printf '%s:\n' "$2"
+  printf '\t%s (compatibility version 1.0.0, current version 0.0.0)\n' "${FAKE_CORE:-/usr/lib/swift/libswiftCore.dylib}"
+  exit 0
+fi
 [ "$1" = -l ] || exit 9
 printf 'Mach header\n      magic cputype cpusubtype  caps    filetype ncmds sizeofcmds      flags\n'
 printf '       cmd LC_BUILD_VERSION\n   cmdsize 32\n  platform 1\n       sdk 10.9\n     minos %s\n    ntools 1\n      tool 3\n   version 1267.0\n' "${FAKE_OTOOL_MIN:-10.9}"
-printf '          cmd LC_RPATH\n      cmdsize 48\n         path @loader_path/../lib/swift/macosx (offset 12)\n'
+printf '          cmd LC_RPATH\n      cmdsize 48\n         path %s (offset 12)\n' "${FAKE_RPATH:-@loader_path/../lib/swift/macosx}"
 F
 printf '#!/bin/sh\necho "otool $*" >> "%s/log"\nexit 9\n' "$T" > "$T/bin/otool"
 for P in "$T/clang22" "$T/clang22n"; do cp "$T/llvm-otool" "$P/bin/llvm-otool"; chmod +x "$P/bin/llvm-otool"; done
@@ -589,15 +596,31 @@ lacks linuxx86 "--ld-path="
 lacks linuxx86 "fetch-linux-seed"
 lacks linuxx86 "  <T>/w/swift-x86"
 
+echo "-- Linux builds the full arm64 Swift frontend using separate ELF tools and Darwin resources"
+for tool in swift-compatibility-symbols swift-def-to-strings-converter swift-serialize-diagnostics; do
+  cp "$T/tpl/swift-frontend" "$W/swift-linux/bin/$tool"
+done
+(export FAKE_UNAME=Linux FAKE_RPATH=/usr/lib/swift; run linuxarmfull modern --host arm64) \
+  || fail "the arm64 Swift cross-build failed: $(cat "$T/linuxarmfull.out")"
+has linuxarmfull "fetch-linux-seed <T>/w/linux-seed-arm64"
+has linuxarmfull "fetch-darwin-resources"
+has linuxarmfull "  -DCMAKE_Swift_COMPILER=<T>/w/swift-host-arm64/bin/swiftc"
+has linuxarmfull "  -DSWIFT_NATIVE_SWIFT_TOOLS_PATH=<T>/w/swift-linux/bin"
+has linuxarmfull "  -DSWIFT_NATIVE_LLVM_TOOLS_PATH=<T>/w/llvm-build/bin"
+has linuxarmfull "  -DCMAKE_Swift_COMPILER_TARGET=arm64-apple-macos11.0"
+has linuxarmfull "python3 <T>/repo/scripts/audit-imports.py <T>/w/swift-arm64/bin/swift-frontend <T>/sdk/MacOSX11.3.sdk"
+lacks linuxarmfull "xcrun"
+lacks linuxarmfull "runtime-compatibility-version"
+
 echo "-- --host linux on Darwin and unsupported Linux combinations are refused before anything runs"
 rc=0; run linuxmac modern --host linux || rc=$?
 [ "$rc" -eq 2 ] || fail "--host linux on Darwin: exit $rc, not 2: $(cat "$T/linuxmac.out")"
 grep -qx 'FAIL: --host linux builds on Linux' "$T/linuxmac.out" || fail "linuxmac: $(cat "$T/linuxmac.out")"
 [ ! -s "$T/linuxmac.log" ] || fail "--host linux on Darwin ran [$(head -1 "$T/linuxmac.log")] before refusing"
-for h in "" "--host x86_64" "--host arm64"; do
+for h in "" "--host x86_64"; do
   rc=0; (export FAKE_UNAME=Linux; run linuxother modern $h) || rc=$?
   [ "$rc" -eq 2 ] || fail "'$h' on Linux: exit $rc, not 2: $(cat "$T/linuxother.out")"
-  grep -qx 'FAIL: on Linux, use --host linux or a Darwin host with --stop-after llvm' "$T/linuxother.out" || fail "linuxother '$h': $(cat "$T/linuxother.out")"
+  grep -qx 'FAIL: on Linux, use --host linux, --host arm64, or --host x86_64 --stop-after llvm' "$T/linuxother.out" || fail "linuxother '$h': $(cat "$T/linuxother.out")"
   [ ! -s "$T/linuxother.log" ] || fail "'$h' on Linux ran [$(head -1 "$T/linuxother.log")] before refusing"
 done
 
