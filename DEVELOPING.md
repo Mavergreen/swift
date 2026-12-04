@@ -287,6 +287,37 @@ computes from every file its build reads (`COMPILER_BUILD`, in release.yml's `en
 change to one of them rebuilds it: cold, in three `linux-compiler-*` jobs
 (`build-toolchain.sh --stop-after llvm` ends the second), because the whole build is longer than one job may run.
 
+## Building the Darwin toolchains on Linux
+
+Run the Linux runtime build above first in the same build root. Keep the ELF LLVM build tools and
+the completed `swift-linux/bin` in its work directory. The Darwin builds use those executables for
+TableGen and Swift build helpers. They produce Mach-O compilers for arm64 macOS 11.0 and x86_64 OS X
+10.9. The x86_64 frontend links against the standard library from that same runtime build.
+
+Use the pinned Shipyard SDKs (11.3 and 10.9), the clang22 Linux archive, `gpg` for the Linux seed
+signature, and `bsdtar` (Ubuntu's `libarchive-tools`) for the Swift.org macOS installer. Linux verifies
+the installer against `DARWIN_SEED_PKG_SHA256` and extracts its Swift and Clang resources. The pin is
+the digest of an installer verified with `pkgutil` on macOS. To update it, verify the new installer
+using `mirror-toolchain.sh` on macOS before recording its digest.
+
+```sh
+./build-toolchain.sh --host arm64
+./build-toolchain.sh --host x86_64
+S="$MAVERICKS_BUILD_ROOT/swift"
+STAGE_HOST=arm64 sh scripts/stage-toolchain.sh "$S/payload/toolchain-cross"
+STAGE_HOST=x86_64 sh scripts/stage-toolchain.sh "$S/payload/toolchain"
+(
+  . ./lib.sh
+  native=$(toolchain_digest "$S/payload/toolchain/usr/local/mavergreen/swift-toolchain") || exit 1
+  cross=$(toolchain_digest "$S/payload/toolchain-cross/usr/local/mavergreen/swift-toolchain-cross") || exit 1
+  toolchain_digests_agree "$native" "$cross"
+)
+```
+
+Use `--stop-after llvm` to separate LLVM, Clang, LLD and dsymutil from the frontend builds. Run the
+staged arm64 smoke on an Apple-silicon Mac. Run the installed-toolchain acceptance and upgrade
+gates on OS X 10.9.5.
+
 ## A Swift bump
 
 Renovate moves the Swift, llvm-project and swift-cmark pins together, in one pull request. It cannot
