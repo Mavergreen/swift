@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: macOS-only -- cc builds the arm64 Mach-O fixtures that dyld_info reads
+# platform: macOS or Linux -- builds arm64 Mach-O fixtures for the selected import reader
 # usage: sh tests/audit-imports-test.sh
 #   scripts/audit-imports.py, build-toolchain.sh --host arm64's macOS 11 check, must pass a binary whose
 #   every hard Swift import a fixture SDK's .tbd exports for the binary's own arch, allow a weak import
@@ -7,21 +7,31 @@
 #   arch, on one it does not list at all, and on one from a Swift library the SDK has no .tbd for. It
 #   must also fail a binary that links libswiftCore but reads zero hard imports from it (a misread, not
 #   a clean binary).
-#   SKIPs (77) without python3, dyld_info or an arm64-capable cc.
+#   On Linux, SWIFT_AUDIT_LLVM_BIN and SWIFT_AUDIT_SDK name clang22's bin and the pinned SDK.
+#   On Darwin, the default reader is dyld_info. A missing prerequisite skips with 77.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 command -v python3 >/dev/null 2>&1 || { echo "no python3 -- skipping"; exit 77; }
-xcrun -f dyld_info >/dev/null 2>&1 || { echo "no dyld_info -- skipping"; exit 77; }
+if [ -n "${SWIFT_AUDIT_LLVM_BIN:-}" ]; then
+  [ -d "${SWIFT_AUDIT_SDK:-}" ] || { echo "no SWIFT_AUDIT_SDK -- skipping"; exit 77; }
+  target_cc() {
+    "$SWIFT_AUDIT_LLVM_BIN/clang" --no-default-config -target arm64-apple-macos11.0 \
+      -isysroot "$SWIFT_AUDIT_SDK" -fuse-ld=lld "--ld-path=$SWIFT_AUDIT_LLVM_BIN/ld64.lld" "$@"
+  }
+else
+  xcrun -f dyld_info >/dev/null 2>&1 || { echo "no dyld_info -- skipping"; exit 77; }
+  target_cc() { cc -arch arm64 "$@"; }
+fi
 T="$(mktemp -d "${TMPDIR:-/tmp}/audit-imports.XXXXXX")"
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/lib" "$T/sdk/usr/lib/swift"
 printf '%s\n' 'int mav_both(void) { return 1; }' 'int mav_x86only(void) { return 2; }' \
   'int mav_absent(void) { return 3; }' 'int mav_weak(void) { return 4; }' > "$T/core.c"
-cc -arch arm64 -dynamiclib -install_name /usr/lib/swift/libswiftCore.dylib "$T/core.c" -o "$T/lib/libswiftCore.dylib" \
+target_cc -dynamiclib -install_name /usr/lib/swift/libswiftCore.dylib "$T/core.c" -o "$T/lib/libswiftCore.dylib" \
   || { echo "cc cannot build arm64 here -- skipping"; exit 77; }
 printf 'int mav_foo(void) { return 5; }\n' > "$T/foo.c"
-cc -arch arm64 -dynamiclib -install_name /usr/lib/swift/libswiftFoo.dylib "$T/foo.c" -o "$T/lib/libswiftFoo.dylib"
+target_cc -dynamiclib -install_name /usr/lib/swift/libswiftFoo.dylib "$T/foo.c" -o "$T/lib/libswiftFoo.dylib"
 cat > "$T/sdk/usr/lib/swift/libswiftCore.tbd" <<'TBD'
 --- !tapi-tbd
 tbd-version:     4
@@ -42,7 +52,7 @@ prog() {
       'extern int mav_weak(void) __attribute__((weak_import));' 'int main(void) { int r = 0;'
     for _c in "$@"; do printf '  r += %s();\n' "$_c"; done
     printf '%s\n' '  if (mav_weak) r += mav_weak();' '  return r; }'; } > "$T/$_n.c"
-  cc -arch arm64 "$T/$_n.c" "$T/lib/libswiftCore.dylib" "$T/lib/libswiftFoo.dylib" -o "$T/$_n"
+  target_cc "$T/$_n.c" "$T/lib/libswiftCore.dylib" "$T/lib/libswiftFoo.dylib" -o "$T/$_n"
 }
 A="$REPO/scripts/audit-imports.py"
 
