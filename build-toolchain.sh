@@ -39,29 +39,29 @@
 # forced to LLVM_SHA and its repository (Swift's own, which reaches no shipped byte, is off). Run after build-llvm.sh (and, for arm64, mirror-toolchain.sh and build.sh;
 # for linux, build-builtins.sh, whose archive the prefix carries).
 # --stop-after llvm stops once step 1's LLVM, clang, lld and dsymutil are built; run again without it, over the same
-# build root, to build the rest. On Linux, x86_64 requires --stop-after llvm. The arm64 frontend also needs the completed --host linux build.
+# build root, to build the rest. On Linux, the Darwin frontends need the completed --host linux build. The x86_64 build also needs build.sh's stdlib.
 # STAGE_HOST=<host> scripts/stage-toolchain.sh lays the results out as that toolchain's pkg payload.
 # MAVERICKS_USE_CCACHE=1 compiles through ccache (CI sets it). Env: MAVERICKS_BUILD_ROOT, SWIFT_WORK, JOBS,
 # MAVERICKS_USE_CCACHE, MAVERICKS_MODE, SWIFT_HOST_TOOLCHAIN, SWIFT_INSTALLED_TOOLCHAIN (mavericks mode's default
 # host toolchain, /usr/local/mavergreen/swift-toolchain unless set), CLANG22_PREFIX, MAVERICKS_SDK_CACHE,
 # MAVERICKS_SOURCE_CACHE.
 set -eu
-HOST=x86_64; STOP_AFTER=""
+HOST=x86_64; STOP_AFTER=""; HOST_NAMED=0
 USAGE="usage: build-toolchain.sh [--host x86_64|arm64|linux] [--stop-after llvm]"
 while [ $# -gt 0 ]; do
   case "$1" in
     --host) [ $# -ge 2 ] || { echo "$USAGE" >&2; exit 2; }
-            HOST="$2"; shift 2 ;;
+            HOST="$2"; HOST_NAMED=1; shift 2 ;;
     --stop-after) [ "${2:-}" = llvm ] || { echo "$USAGE" >&2; exit 2; }
             STOP_AFTER="$2"; shift 2 ;;
     *) echo "$USAGE" >&2; exit 2 ;;
   esac
 done
 BUILDER="$(uname -s)"
-case "$BUILDER:$HOST:$STOP_AFTER" in
-  Linux:linux:*|Linux:arm64:*|Linux:x86_64:llvm) ;;
-  Linux:*) echo "FAIL: on Linux, use --host linux, --host arm64, or --host x86_64 --stop-after llvm" >&2; exit 2 ;;
-  *:linux:*) echo "FAIL: --host linux builds on Linux" >&2; exit 2 ;;
+case "$BUILDER:$HOST_NAMED:$HOST" in
+  Linux:1:linux|Linux:1:arm64|Linux:1:x86_64) ;;
+  Linux:*) echo "FAIL: on Linux, name the compiler host with --host x86_64, --host arm64, or --host linux" >&2; exit 2 ;;
+  *:*:linux) echo "FAIL: --host linux builds on Linux" >&2; exit 2 ;;
 esac
 HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/pins.env"
@@ -123,6 +123,11 @@ x86_64)
     fi
     [ -x "$HTC/bin/swiftc" ] || { echo "FAIL: no $HTC/bin/swiftc -- name the Swift toolchain that compiles the Swift half with SWIFT_HOST_TOOLCHAIN"; exit 1; }
     HOST_STAMP="$(host_swiftc_stamp "$HTC")" || { echo "FAIL: cannot stamp the host toolchain at $HTC"; exit 1; }
+  elif [ "$STOP_AFTER" != llvm ]; then
+    LINK_STDLIB="$W/stdlib-build/lib/swift/macosx/$ARCH"
+    for lib in libswiftCore.dylib libswiftDarwin.dylib; do
+      [ -f "$LINK_STDLIB/$lib" ] || { echo "FAIL: missing $LINK_STDLIB/$lib -- run ./build.sh" >&2; exit 1; }
+    done
   fi
   ;;
 arm64)
@@ -147,8 +152,8 @@ linux)
 esac
 PATCHES="$(compiler_patches "$HOST" "$HERE/patches/compiler")" || { echo "FAIL: no compiler patches for $HOST"; exit 1; }
 L="$W/$TH_LLVM"; S="$W/$TH_SWIFT"; CM="$W/$TH_CMARK"; SC="$TH_CHECKOUT"
-case "$BUILDER:$HOST" in
-  *:linux|Linux:x86_64) ;;
+case "$BUILDER:$HOST:$STOP_AFTER" in
+  *:linux:*|Linux:x86_64:llvm) ;;
   *) SDK113="$(sh "$SHIPYARD/fetch_sdk.sh" --arch arm64)" || { echo "FAIL: could not fetch the pinned MacOSX11.3.sdk"; exit 1; } ;;
 esac
 if [ "$HOST" = x86_64 ]; then
@@ -165,7 +170,7 @@ if [ "$HOST" = x86_64 ]; then
   # which neither a Mavergreen toolchain's lib/swift/macosx nor the 10.9 SDK has. A dir holding ONLY the
   # 11.3 SDK's libswiftDarwin.tbd: the whole SDK usr/lib/swift would come first on the link line and
   # supply a macOS 11.3 libswiftCore.tbd without the entry points the Swift half calls (spike blocker 1).
-  if [ "$BUILDER" != Linux ]; then
+  if [ "$BUILDER" != Linux ] || [ "$STOP_AFTER" != llvm ]; then
     DARWIN_LIB="$W/swiftdarwin-x86"
     rm -rf "$DARWIN_LIB" && mkdir -p "$DARWIN_LIB" && ln -s "$SDK113/usr/lib/swift/libswiftDarwin.tbd" "$DARWIN_LIB/libswiftDarwin.tbd"
   fi
@@ -332,37 +337,56 @@ if [ "$STOP_AFTER" = llvm ]; then
   exit 0
 fi
 
-if [ "$BUILDER:$HOST" = Linux:arm64 ]; then
+if [ "$BUILDER" = Linux ] && [ "$HOST" != linux ]; then
   # These programs execute on the build machine. The arm64 tools in $L never do.
   HOST_SWIFT_TOOLS="$W/swift-linux/bin"
   for tool in swift-compatibility-symbols swift-def-to-strings-converter swift-serialize-diagnostics; do
     [ -x "$HOST_SWIFT_TOOLS/$tool" ] || { echo "FAIL: missing $HOST_SWIFT_TOOLS/$tool -- run ./build-toolchain.sh --host linux" >&2; exit 1; }
   done
-  LIN_SWIFT="$(sh "$HERE/fetch-linux-seed.sh" "$W/linux-seed-arm64")" || { echo "FAIL: could not fetch the swift.org Linux seed" >&2; exit 1; }
+  LIN_SWIFT="$(sh "$HERE/fetch-linux-seed.sh" "$W/linux-seed-$HOST")" || { echo "FAIL: could not fetch the swift.org Linux seed" >&2; exit 1; }
   DARWIN_USR="$(bash "$HERE/fetch-darwin-seed-resources.sh")" || { echo "FAIL: could not obtain the pinned Darwin Swift resources" >&2; exit 1; }
-  TC="$W/swift-host-arm64"
+  TC="$W/swift-host-$HOST"
   mkdir -p "$TC/bin" "$TC/lib"
-  ln -sfn "$DARWIN_USR/lib/swift" "$TC/lib/swift"
+  case "$HOST" in
+    arm64)
+      SWIFT_TARGET=arm64-apple-macos11.0
+      SWIFT_LINK_VERSION=macos,11.0,11.3
+      ln -sfn "$DARWIN_USR/lib/swift" "$TC/lib/swift"
+      ;;
+    x86_64)
+      SWIFT_TARGET=x86_64-apple-macos10.9
+      SWIFT_LINK_VERSION=macos,10.9,10.9
+      mkdir -p "$TC/lib/swift"
+      ln -sfn "$LINK_STDLIB" "$TC/lib/swift/macosx"
+      HTC="$TC"
+      HOST_STAMP="$(shasum -a 256 "$LINK_STDLIB/libswiftCore.dylib" "$LINK_STDLIB/libswiftDarwin.dylib")" || exit 1
+      ;;
+  esac
   cat > "$TC/bin/swiftc" <<'BOOTSTRAP'
 #!/bin/sh
 set -eu
 case " $* " in
   *' -version '*|*' --version '*) exec "$LIN_SWIFT/bin/swiftc" "$@" ;;
 esac
-exec "$LIN_SWIFT/bin/swiftc" -target arm64-apple-macos11.0 -sdk "$SDK113" \
+if [ "$SWIFT_TARGET" = x86_64-apple-macos10.9 ]; then set -- -runtime-compatibility-version none "$@"; fi
+exec "$LIN_SWIFT/bin/swiftc" -target "$SWIFT_TARGET" -sdk "$SDK113" \
   -resource-dir "$DARWIN_USR/lib/swift" -tools-directory "$LIN_SWIFT/bin" -use-ld=lld \
-  -Xclang-linker "--ld-path=$X/ld64.lld" -Xclang-linker -Wl,-platform_version,macos,11.0,11.3 "$@"
+  -Xclang-linker "--ld-path=$X/ld64.lld" -Xclang-linker "-Wl,-platform_version,$SWIFT_LINK_VERSION" "$@"
 BOOTSTRAP
   chmod +x "$TC/bin/swiftc"
-  export LIN_SWIFT DARWIN_USR SDK113 X
+  export LIN_SWIFT DARWIN_USR SDK113 X SWIFT_TARGET SWIFT_LINK_VERSION
 fi
 
 echo "==> 2. swift-cmark"
 check_release_pin swift-cmark "$CMARK_SWIFT_RELEASE" "$CMARK_TAG" "$CMARK_SHA" "$CMARK_REPO_URL"
 fetch_source cmark "$CMARK_REPO_URL" "$CMARK_SHA" "$CMARK_TARBALL_SHA256" CMARK_TARBALL_SHA256 || exit 1
 CMARK_SRC="$(source_stamp cmark)" || exit 1
-if [ "$HOST" = linux ]; then CMARK_SRC="$CMARK_SRC
-$SEED_STAMP"; fi
+case "$BUILDER:$HOST" in
+  Linux:linux) CMARK_SRC="$CMARK_SRC
+$SEED_STAMP" ;;
+  Linux:arm64|Linux:x86_64) CMARK_SRC="$CMARK_SRC
+linux-$HOST clang22 $CLANG22_VERSION" ;;
+esac
 reuse_build_dir "$CM" "$CMARK_SRC" || exit 1
 case "$HOST" in
   x86_64) x86_cmake -S cmark -B "$CM" -DBUILD_TESTING=OFF -DCMARK_TESTS=OFF -DBUILD_SHARED_LIBS=OFF ;;
@@ -407,11 +431,13 @@ SWIFT_SRC="$(source_stamp "$SC" llvm-project cmark)" || exit 1
 case "$BUILDER:$HOST" in
   Linux:linux) SWIFT_SRC="$SWIFT_SRC
 $SEED_STAMP" ;;
-  Linux:arm64) SWIFT_SRC="$SWIFT_SRC
-linux-arm64 clang22 $CLANG22_VERSION seed $LINUX_SEED_SHA256 resources $DARWIN_SEED_PKG_SHA256" ;;
+  Linux:arm64|Linux:x86_64) SWIFT_SRC="$SWIFT_SRC
+linux-$HOST clang22 $CLANG22_VERSION seed $LINUX_SEED_SHA256 resources $DARWIN_SEED_PKG_SHA256" ;;
 esac
 
-if [ "$HOST:$MODE" = x86_64:modern ]; then
+if [ "$BUILDER" = Linux ] && [ "$HOST" != linux ]; then
+  echo "==> 4. Swift build helpers from the Linux frontend build"
+elif [ "$HOST:$MODE" = x86_64:modern ]; then
   echo "==> 4. native helper tools (the builder runs these while building the compiler)"
   reuse_build_dir "$W/native-helpers" "$HELPERS_SRC" || exit 1
   shipyard_cmake -G Ninja -S "$HERE/native-helpers" -B "$W/native-helpers" -DCMAKE_BUILD_TYPE=Release \
@@ -419,8 +445,6 @@ if [ "$HOST:$MODE" = x86_64:modern ]; then
     -DLLVM_DIR="$NATIVE/lib/cmake/llvm" -DSWIFT_SOURCE_DIR="$W/$SC"
   printf '%s\n' "$HELPERS_SRC" > "$W/native-helpers/mavergreen-inputs.stamp"
   ninja -C "$W/native-helpers"
-elif [ "$BUILDER:$HOST" = Linux:arm64 ]; then
-  echo "==> 4. Swift build helpers from the Linux frontend build"
 else
   echo "==> 4. no native helper tools: this build runs the helpers it builds"
 fi
@@ -440,14 +464,24 @@ reuse_build_dir "$S" "$SWIFT_SRC" || exit 1
 case "$HOST" in
 x86_64)
   echo "==> 5. swift-frontend (HOSTTOOLS: $HTC compiles the Swift-written half)"
-  "$HTC/bin/swift-frontend" -version 2>&1 | sed 's/^/    host: /'
+  HOST_FRONTEND="$HTC/bin/swift-frontend"
+  SDK_FLAGS="-sdk;$SDK113;-Xcc;-D_LIBCPP_DISABLE_AVAILABILITY;-Xfrontend;-disable-availability-checking;-runtime-compatibility-version;none;-module-cache-path;$W/swift-x86-modcache"
+  set --
+  if [ "$BUILDER" = Linux ]; then
+    HOST_FRONTEND="$LIN_SWIFT/bin/swift-frontend"
+    SDK_FLAGS="$SDK_FLAGS;-resource-dir;$DARWIN_USR/lib/swift;-Xcc;-I$DARWIN_USR/lib;-Xcc;-I$SDK113/usr/include/c++/v1;-Xfrontend;-strict-implicit-module-context"
+    set -- -DCMAKE_Swift_COMPILER_TARGET="$SWIFT_TARGET" -DLLVM_TABLEGEN="$NATIVE/bin/llvm-tblgen" \
+      -DSWIFT_NATIVE_LLVM_TOOLS_PATH="$NATIVE/bin" -DSWIFT_NATIVE_CLANG_TOOLS_PATH="$X" \
+      -DSWIFT_NATIVE_SWIFT_TOOLS_PATH="$HOST_SWIFT_TOOLS"
+  elif [ "$MODE" = modern ]; then
+    set -- -DLLVM_TABLEGEN="$NATIVE/bin/llvm-tblgen" -DSWIFT_NATIVE_LLVM_TOOLS_PATH="$NATIVE/bin" \
+      -DSWIFT_NATIVE_CLANG_TOOLS_PATH="$HTC/bin" -DSWIFT_NATIVE_SWIFT_TOOLS_PATH="$W/native-helpers"
+  else
+    set -- -DLLVM_TABLEGEN="$L/bin/llvm-tblgen"
+  fi
+  "$HOST_FRONTEND" -version 2>&1 | sed 's/^/    host: /'
   # A changed host compiler is configured afresh and recompiles the Swift half, and only that (lib.sh).
   swift_half_reset "$S" "$HOST_STAMP" || exit 1
-  if [ "$MODE" = modern ]; then
-    NATIVE_TOOLS="-DLLVM_TABLEGEN=$NATIVE/bin/llvm-tblgen -DSWIFT_NATIVE_LLVM_TOOLS_PATH=$NATIVE/bin -DSWIFT_NATIVE_CLANG_TOOLS_PATH=$HTC/bin -DSWIFT_NATIVE_SWIFT_TOOLS_PATH=$W/native-helpers"
-  else
-    NATIVE_TOOLS="-DLLVM_TABLEGEN=$L/bin/llvm-tblgen"
-  fi
   # The Swift half compiles against the pinned 11.3 SDK: the 10.9 SDK's single Darwin module cannot
   # coexist with modular libc++ (T1 spike blocker 3), and a Mavergreen host needs the 11.3 SDK's
   # SwiftShims-era overlays. Its module cache stays in the build root. libc++ ABI v1 is
@@ -457,7 +491,7 @@ x86_64)
     -DLLVM_DIR="$L/lib/cmake/llvm" -DClang_DIR="$L/lib/cmake/clang" \
     -DLLVM_BUILD_LIBRARY_DIR="$L/lib" -DLLVM_BUILD_BINARY_DIR="$L" \
     -DLLVM_BUILD_MAIN_SRC_DIR="$W/llvm-project/llvm" -DLLVM_MAIN_SRC_DIR="$W/llvm-project/llvm" \
-    $NATIVE_TOOLS \
+    "$@" \
     -DSWIFT_PATH_TO_CMARK_SOURCE="$W/cmark" -DSWIFT_PATH_TO_CMARK_BUILD="$CM" \
     -DSWIFT_CMARK_LIBRARY_DIR="$CM/src" \
     -DBOOTSTRAPPING_MODE=HOSTTOOLS \
@@ -466,7 +500,7 @@ x86_64)
     -DSWIFT_SDKS=OSX -DSWIFT_DARWIN_SUPPORTED_ARCHS="$ARCH" \
     -DSWIFT_DARWIN_DEPLOYMENT_VERSION_OSX="$DEPLOYMENT" -DSWIFT_SDK_OSX_PATH="$SDK109" \
     -DSWIFT_THREADING_PACKAGE=OSX:pthreads \
-    "-DSWIFT_COMPILER_SOURCES_SDK_FLAGS=-sdk;$SDK113;-Xcc;-D_LIBCPP_DISABLE_AVAILABILITY;-Xfrontend;-disable-availability-checking;-runtime-compatibility-version;none;-module-cache-path;$W/swift-x86-modcache" \
+    "-DSWIFT_COMPILER_SOURCES_SDK_FLAGS=$SDK_FLAGS" \
     -DSWIFT_INCLUDE_TOOLS=ON -DSWIFT_BUILD_STDLIB=OFF -DSWIFT_BUILD_DYNAMIC_STDLIB=OFF -DSWIFT_BUILD_STATIC_STDLIB=OFF \
     -DSWIFT_BUILD_SDK_OVERLAY=OFF -DSWIFT_BUILD_DYNAMIC_SDK_OVERLAY=OFF -DSWIFT_BUILD_STATIC_SDK_OVERLAY=OFF \
     -DSWIFT_BUILD_REMOTE_MIRROR=OFF -DSWIFT_BUILD_SOURCEKIT=OFF -DSWIFT_BUILD_SWIFT_SYNTAX=OFF \

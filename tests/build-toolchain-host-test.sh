@@ -612,15 +612,40 @@ has linuxarmfull "python3 <T>/repo/scripts/audit-imports.py <T>/w/swift-arm64/bi
 lacks linuxarmfull "xcrun"
 lacks linuxarmfull "runtime-compatibility-version"
 
+echo "-- Linux builds the Mavericks Swift frontend against the same-run stdlib"
+runtime="$W/stdlib-build/lib/swift/macosx/x86_64"
+mkdir -p "$runtime"
+printf 'same-run Core\n' > "$runtime/libswiftCore.dylib"
+printf 'same-run Darwin\n' > "$runtime/libswiftDarwin.dylib"
+(export FAKE_UNAME=Linux; run linuxx86full modern --host x86_64) \
+  || fail "the Mavericks Swift cross-build failed: $(cat "$T/linuxx86full.out")"
+has linuxx86full "fetch-linux-seed <T>/w/linux-seed-x86_64"
+has linuxx86full "fetch-darwin-resources"
+has linuxx86full "  -DCMAKE_Swift_COMPILER=<T>/w/swift-host-x86_64/bin/swiftc"
+has linuxx86full "  -DCMAKE_Swift_COMPILER_TARGET=x86_64-apple-macos10.9"
+has linuxx86full "  -DSWIFT_NATIVE_SWIFT_TOOLS_PATH=<T>/w/swift-linux/bin"
+has linuxx86full "  -DCMAKE_EXE_LINKER_FLAGS=-L<T>/w/swiftdarwin-x86"
+grep -Fq 'lib/swift;-Xcc;-I<T>/darwin/usr/lib;-Xcc;-I' "$T/linuxx86full.log" \
+  || fail "x86 Swift importer cannot find swift/shims in the Darwin resources"
+[ "$(readlink "$W/swift-host-x86_64/lib/swift/macosx")" = "$runtime" ] \
+  || fail "x86 Swift frontend is not linked against the same-run stdlib"
+lacks linuxx86full "--ld-path="
+lacks linuxx86full "xcrun"
+mv "$runtime/libswiftCore.dylib" "$runtime/libswiftCore.away"
+rc=0; (export FAKE_UNAME=Linux; run linuxx86nostdlib modern --host x86_64) || rc=$?
+mv "$runtime/libswiftCore.away" "$runtime/libswiftCore.dylib"
+[ "$rc" -eq 1 ] || fail "x86 Swift frontend accepted a missing same-run libswiftCore"
+lacks linuxx86nostdlib "cmake"
+
 echo "-- --host linux on Darwin and unsupported Linux combinations are refused before anything runs"
 rc=0; run linuxmac modern --host linux || rc=$?
 [ "$rc" -eq 2 ] || fail "--host linux on Darwin: exit $rc, not 2: $(cat "$T/linuxmac.out")"
 grep -qx 'FAIL: --host linux builds on Linux' "$T/linuxmac.out" || fail "linuxmac: $(cat "$T/linuxmac.out")"
 [ ! -s "$T/linuxmac.log" ] || fail "--host linux on Darwin ran [$(head -1 "$T/linuxmac.log")] before refusing"
-for h in "" "--host x86_64"; do
+for h in "" "--host invalid"; do
   rc=0; (export FAKE_UNAME=Linux; run linuxother modern $h) || rc=$?
   [ "$rc" -eq 2 ] || fail "'$h' on Linux: exit $rc, not 2: $(cat "$T/linuxother.out")"
-  grep -qx 'FAIL: on Linux, use --host linux, --host arm64, or --host x86_64 --stop-after llvm' "$T/linuxother.out" || fail "linuxother '$h': $(cat "$T/linuxother.out")"
+  grep -qx 'FAIL: on Linux, name the compiler host with --host x86_64, --host arm64, or --host linux' "$T/linuxother.out" || fail "linuxother '$h': $(cat "$T/linuxother.out")"
   [ ! -s "$T/linuxother.log" ] || fail "'$h' on Linux ran [$(head -1 "$T/linuxother.log")] before refusing"
 done
 
