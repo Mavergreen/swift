@@ -121,6 +121,12 @@ F
 cat > "$T/bin/shipyard-cmake" <<F
 #!/bin/sh
 { echo "shipyard-cmake"; for a in "\$@"; do echo "  \$a"; done; echo "  env CC_FOR_BUILD=\${CC_FOR_BUILD:-}"; } >> "$T/log"
+case "\${FAKE_UNAME:-}: \$* " in
+  Linux:*" -DCMAKE_SYSTEM_NAME=Darwin "*)
+    sw_vers -productVersion > "$T/darwin-cmake-version" 2>/dev/null || :
+    printf '  Darwin platform version=%s\n' "\$(cat "$T/darwin-cmake-version")" >> "$T/log"
+    ;;
+esac
 b=""; for a in "\$@"; do if [ "\$b" = next ]; then mkdir -p "\$a" && : > "\$a/CMakeCache.txt"; b=""; elif [ "\$a" = -B ]; then b=next; fi; done
 F
 # On Linux the cmake on PATH configures; it records itself as cmake.
@@ -569,6 +575,20 @@ has linuxarm64 "guard ALLOW=arm64 LIPO=<T>/clang22/bin/llvm-lipo OTOOL=<T>/clang
 lacks linuxarm64 "fetch-linux-seed"
 lacks linuxarm64 "  <T>/w/swift-arm64"
 
+has linuxarm64 "  Darwin platform version=11.0"
+echo "-- Linux cross-builds the Mavericks LLVM tools with clang22's runtime linker configuration"
+(export FAKE_UNAME=Linux; run linuxx86 modern --host x86_64 --stop-after llvm) \
+  || fail "the Mavericks LLVM cross-build failed: $(cat "$T/linuxx86.out")"
+has linuxx86 "  -DCMAKE_SYSTEM_NAME=Darwin"
+has linuxx86 "  -DCMAKE_OSX_SYSROOT=<T>/sdkcache/stubs/MacOSX10.9.sdk"
+has linuxx86 "  Darwin platform version=10.9"
+has linuxx86 "  -DLLVM_HOST_TRIPLE=x86_64-apple-macosx10.9"
+has linuxx86 "  -DLLVM_TABLEGEN=<T>/w/llvm-build/bin/llvm-tblgen"
+has linuxx86 "guard ALLOW=x86_64 LIPO=<T>/clang22/bin/llvm-lipo OTOOL=<T>/clang22/bin/llvm-otool NM=<T>/clang22/bin/llvm-nm STRINGS=<T>/clang22/bin/llvm-strings <T>/w/llvm-x86/bin/lld <T>/w/llvm-x86/bin/clang <T>/w/llvm-x86/bin/dsymutil"
+lacks linuxx86 "--ld-path="
+lacks linuxx86 "fetch-linux-seed"
+lacks linuxx86 "  <T>/w/swift-x86"
+
 echo "-- --host linux on Darwin and unsupported Linux combinations are refused before anything runs"
 rc=0; run linuxmac modern --host linux || rc=$?
 [ "$rc" -eq 2 ] || fail "--host linux on Darwin: exit $rc, not 2: $(cat "$T/linuxmac.out")"
@@ -577,7 +597,7 @@ grep -qx 'FAIL: --host linux builds on Linux' "$T/linuxmac.out" || fail "linuxma
 for h in "" "--host x86_64" "--host arm64"; do
   rc=0; (export FAKE_UNAME=Linux; run linuxother modern $h) || rc=$?
   [ "$rc" -eq 2 ] || fail "'$h' on Linux: exit $rc, not 2: $(cat "$T/linuxother.out")"
-  grep -qx 'FAIL: on Linux, use --host linux or --host arm64 --stop-after llvm' "$T/linuxother.out" || fail "linuxother '$h': $(cat "$T/linuxother.out")"
+  grep -qx 'FAIL: on Linux, use --host linux or a Darwin host with --stop-after llvm' "$T/linuxother.out" || fail "linuxother '$h': $(cat "$T/linuxother.out")"
   [ ! -s "$T/linuxother.log" ] || fail "'$h' on Linux ran [$(head -1 "$T/linuxother.log")] before refusing"
 done
 

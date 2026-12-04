@@ -39,7 +39,7 @@
 # forced to LLVM_SHA and its repository (Swift's own, which reaches no shipped byte, is off). Run after build-llvm.sh (and, for arm64, mirror-toolchain.sh and build.sh;
 # for linux, build-builtins.sh, whose archive the prefix carries).
 # --stop-after llvm stops once step 1's LLVM, clang, lld and dsymutil are built; run again without it, over the same
-# build root, to build the rest. On Linux, --host arm64 requires --stop-after llvm.
+# build root, to build the rest. On Linux, Darwin hosts require --stop-after llvm.
 # STAGE_HOST=<host> scripts/stage-toolchain.sh lays the results out as that toolchain's pkg payload.
 # MAVERICKS_USE_CCACHE=1 compiles through ccache (CI sets it). Env: MAVERICKS_BUILD_ROOT, SWIFT_WORK, JOBS,
 # MAVERICKS_USE_CCACHE, MAVERICKS_MODE, SWIFT_HOST_TOOLCHAIN, SWIFT_INSTALLED_TOOLCHAIN (mavericks mode's default
@@ -59,8 +59,8 @@ while [ $# -gt 0 ]; do
 done
 BUILDER="$(uname -s)"
 case "$BUILDER:$HOST:$STOP_AFTER" in
-  Linux:linux:*|Linux:arm64:llvm) ;;
-  Linux:*) echo "FAIL: on Linux, use --host linux or --host arm64 --stop-after llvm" >&2; exit 2 ;;
+  Linux:linux:*|Linux:arm64:llvm|Linux:x86_64:llvm) ;;
+  Linux:*) echo "FAIL: on Linux, use --host linux or a Darwin host with --stop-after llvm" >&2; exit 2 ;;
   *:linux:*) echo "FAIL: --host linux builds on Linux" >&2; exit 2 ;;
 esac
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -115,20 +115,19 @@ x86_64)
   # The Swift half's host compiler: the wrapper by its real path, so HOSTTOOLS finds the host stdlib at
   # <bin>/../lib/swift/macosx, and CMake's test link gets the wrapper's SDK and linker.
   # Natively it defaults to the installed release (SWIFT_INSTALLED_TOOLCHAIN, which tests point elsewhere).
-  HTC="${SWIFT_HOST_TOOLCHAIN:-}"
-  if [ -z "$HTC" ]; then
-    [ "$MODE" = mavericks ] || { echo "FAIL: name the toolchain that compiles the Swift half with SWIFT_HOST_TOOLCHAIN (in CI, the same run's cross toolchain)"; exit 1; }
-    HTC="${SWIFT_INSTALLED_TOOLCHAIN:-/usr/local/mavergreen/swift-toolchain}"
+  if [ "$BUILDER" != Linux ]; then
+    HTC="${SWIFT_HOST_TOOLCHAIN:-}"
+    if [ -z "$HTC" ]; then
+      [ "$MODE" = mavericks ] || { echo "FAIL: name the toolchain that compiles the Swift half with SWIFT_HOST_TOOLCHAIN (in CI, the same run's cross toolchain)"; exit 1; }
+      HTC="${SWIFT_INSTALLED_TOOLCHAIN:-/usr/local/mavergreen/swift-toolchain}"
+    fi
+    [ -x "$HTC/bin/swiftc" ] || { echo "FAIL: no $HTC/bin/swiftc -- name the Swift toolchain that compiles the Swift half with SWIFT_HOST_TOOLCHAIN"; exit 1; }
+    HOST_STAMP="$(host_swiftc_stamp "$HTC")" || { echo "FAIL: cannot stamp the host toolchain at $HTC"; exit 1; }
   fi
-  [ -x "$HTC/bin/swiftc" ] || { echo "FAIL: no $HTC/bin/swiftc -- name the Swift toolchain that compiles the Swift half with SWIFT_HOST_TOOLCHAIN"; exit 1; }
-  HOST_STAMP="$(host_swiftc_stamp "$HTC")" || { echo "FAIL: cannot stamp the host toolchain at $HTC"; exit 1; }
   ;;
 arm64)
   if [ "$BUILDER" = Linux ]; then
     X="$(clang22_prefix cross "$HERE")/bin" || { echo "FAIL: no usable Linux mavericks-clang-22"; exit 1; }
-    for tool in llvm-libtool-darwin llvm-install-name-tool llvm-strip; do
-      [ -x "$X/$tool" ] || { echo "FAIL: no $X/$tool in the pinned clang22 release"; exit 1; }
-    done
   else
     [ -x "$TC/bin/swiftc" ] || { echo "FAIL: no host swiftc -- run ./build.sh"; exit 1; }
   fi
@@ -148,8 +147,8 @@ linux)
 esac
 PATCHES="$(compiler_patches "$HOST" "$HERE/patches/compiler")" || { echo "FAIL: no compiler patches for $HOST"; exit 1; }
 L="$W/$TH_LLVM"; S="$W/$TH_SWIFT"; CM="$W/$TH_CMARK"; SC="$TH_CHECKOUT"
-case "$HOST" in
-  linux) ;;
+case "$BUILDER:$HOST" in
+  *:linux|Linux:x86_64) ;;
   *) SDK113="$(sh "$SHIPYARD/fetch_sdk.sh" --arch arm64)" || { echo "FAIL: could not fetch the pinned MacOSX11.3.sdk"; exit 1; } ;;
 esac
 if [ "$HOST" = x86_64 ]; then
@@ -166,9 +165,36 @@ if [ "$HOST" = x86_64 ]; then
   # which neither a Mavergreen toolchain's lib/swift/macosx nor the 10.9 SDK has. A dir holding ONLY the
   # 11.3 SDK's libswiftDarwin.tbd: the whole SDK usr/lib/swift would come first on the link line and
   # supply a macOS 11.3 libswiftCore.tbd without the entry points the Swift half calls (spike blocker 1).
-  DARWIN_LIB="$W/swiftdarwin-x86"
-  rm -rf "$DARWIN_LIB" && mkdir -p "$DARWIN_LIB" && ln -s "$SDK113/usr/lib/swift/libswiftDarwin.tbd" "$DARWIN_LIB/libswiftDarwin.tbd"
+  if [ "$BUILDER" != Linux ]; then
+    DARWIN_LIB="$W/swiftdarwin-x86"
+    rm -rf "$DARWIN_LIB" && mkdir -p "$DARWIN_LIB" && ln -s "$SDK113/usr/lib/swift/libswiftDarwin.tbd" "$DARWIN_LIB/libswiftDarwin.tbd"
+  fi
 fi
+
+case "$BUILDER:$HOST" in
+  Linux:arm64|Linux:x86_64)
+    for tool in llvm-libtool-darwin llvm-install-name-tool llvm-strip; do
+      [ -x "$X/$tool" ] || { echo "FAIL: no $X/$tool in the pinned clang22 release"; exit 1; }
+    done
+    ;;
+esac
+
+# CMake 3.28 asks sw_vers for Darwin platform capabilities even when CMAKE_SYSTEM_NAME
+# is set explicitly. Give only CMake the deployment release so @rpath is enabled.
+darwin_cmake() (
+  target_release="$1"; shift
+  if [ "$BUILDER" = Linux ]; then
+    darwin_tools="$(mktemp -d "$W/.cmake-darwin.XXXXXX")" || exit 1
+    trap 'rm -rf "$darwin_tools"' EXIT
+    {
+      printf '%s\n' '#!/bin/sh' '[ "$#" -eq 1 ] && [ "$1" = -productVersion ] || exit 2'
+      printf 'printf "%%s\\n" %s\n' "$target_release"
+    } > "$darwin_tools/sw_vers"
+    chmod +x "$darwin_tools/sw_vers"
+    PATH="$darwin_tools:$PATH"; export PATH
+  fi
+  shipyard_cmake "$@"
+)
 
 # The x86_64 host, in either mode: clang22, its archivers and indexer, the 10.9 SDK's stubs, the prefix
 # maps, and the answers to CMake's Apple probes (lib.sh's apple_probe_answers: no xcrun, no Command Line Tools
@@ -179,7 +205,12 @@ x86_cmake() {
   if [ "$MODE" = modern ]; then
     set -- -DCMAKE_CROSSCOMPILING=ON -DCMAKE_SYSTEM_NAME=Darwin -DCMAKE_SYSTEM_PROCESSOR=x86_64 "$@"
   fi
-  shipyard_cmake -G Ninja $LAUNCHER -DCMAKE_BUILD_TYPE=Release \
+  if [ "$BUILDER" = Linux ]; then
+    set -- -DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER -DCMAKE_NM="$X/llvm-nm" \
+      -DCMAKE_INSTALL_NAME_TOOL="$X/llvm-install-name-tool" "$@"
+  fi
+  # clang22's Linux clang++ config selects portable-ld, which links its static libc++.
+  darwin_cmake "$DEPLOYMENT" -G Ninja $LAUNCHER -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_C_COMPILER="$X/clang" -DCMAKE_CXX_COMPILER="$X/clang++" \
     -DCMAKE_AR="$X/llvm-ar" -DCMAKE_RANLIB="$X/llvm-ranlib" -DCMAKE_LIBTOOL="$X/llvm-libtool-darwin" \
     -DCMAKE_LINKER="$X/ld64.lld" $(apple_probe_answers "$X") \
@@ -193,7 +224,7 @@ x86_cmake() {
 host_cmake() {
   if [ "$BUILDER" = Linux ]; then
     LD_FLAGS="-fuse-ld=lld --ld-path=$X/ld64.lld"
-    shipyard_cmake -G Ninja $LAUNCHER -DCMAKE_BUILD_TYPE=Release \
+    darwin_cmake 11.0 -G Ninja $LAUNCHER -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_SYSTEM_NAME=Darwin -DCMAKE_SYSTEM_PROCESSOR=arm64 -DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER \
       -DCMAKE_C_COMPILER="$X/clang" -DCMAKE_CXX_COMPILER="$X/clang++" \
       -DCMAKE_C_COMPILER_TARGET=arm64-apple-macos11.0 -DCMAKE_CXX_COMPILER_TARGET=arm64-apple-macos11.0 \
@@ -224,8 +255,8 @@ linux_cmake() {
 case "$BUILDER:$HOST" in
   Linux:linux) LLVM_SRC="$LLVM_SRC
 $SEED_STAMP" ;;
-  Linux:arm64) LLVM_SRC="$LLVM_SRC
-linux-arm64 clang22 $CLANG22_VERSION" ;;
+  Linux:arm64|Linux:x86_64) LLVM_SRC="$LLVM_SRC
+linux-$HOST clang22 $CLANG22_VERSION" ;;
 esac
 reuse_build_dir "$L" "$LLVM_SRC" || exit 1
 case "$HOST" in
@@ -290,11 +321,11 @@ ninja -C "$L" -j "$JOBS" llvm-libraries clang-libraries clang-resource-headers l
 # spec: release.yml's linux-compiler-llvm job -- a cold Linux build is longer than one CI job may run, so CI builds
 #       LLVM in one job and the rest in the next, which runs this again without --stop-after over the same dirs.
 if [ "$STOP_AFTER" = llvm ]; then
-  if [ "$BUILDER:$HOST" = Linux:arm64 ]; then
-    MAVERICKS_ALLOW_ARCHS=arm64 MAVERICKS_DEVIATIONS_ROOT="$HERE" \
+  if [ "$BUILDER" = Linux ] && [ "$HOST" != linux ]; then
+    MAVERICKS_ALLOW_ARCHS="$HOST" MAVERICKS_DEVIATIONS_ROOT="$HERE" \
       OTOOL="$X/llvm-otool" LIPO="$X/llvm-lipo" NM="$X/llvm-nm" STRINGS="$X/llvm-strings" \
       sh "$HERE/scripts/guard.sh" "$L/bin/lld" "$L/bin/clang" "$L/bin/dsymutil"
-    echo "OK: arm64 Mach-O LLVM tools at $L"
+    echo "OK: $HOST Mach-O LLVM tools at $L"
     exit 0
   fi
   echo "OK: LLVM, clang, lld and dsymutil for the $HOST host at $L; build-toolchain.sh without --stop-after finishes the compiler"
