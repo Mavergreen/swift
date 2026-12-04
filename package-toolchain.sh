@@ -94,6 +94,8 @@ else
   TITLE="Mavericks Swift Toolchain (cross) — builds OS X 10.9 programs on an Apple-silicon Mac"
   set -- --min-os 11.0 --host-arch arm64
 fi
+# Use the run's Shipyard release for the common base component on either build host.
+if [ -n "${SHIPYARD_VERSION:-}" ]; then set -- "$@" --base-version "$SHIPYARD_VERSION"; fi
 sh "$SHIPYARD/set_install_floor.sh" \
   --identifier "$IDENTIFIER" \
   --title "$TITLE" \

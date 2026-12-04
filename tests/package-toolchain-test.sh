@@ -56,10 +56,12 @@ grep -q "$T/missing/swift-toolchain-updater.app" "$T/noupd.log" || fail "refused
 [ -z "$(ls "$T/dist-noupd"/swift-toolchain-*.pkg 2>/dev/null)" ] || fail "left a pkg behind after refusing"
 
 echo "-- packages the prefix, its manifest and the derived updater, run from /"
-( cd / && OUT="$O" DIST="$T/dist" UPD_APP="$A" sh "$REPO/package-toolchain.sh" ) > "$T/pkg.log" 2>&1 \
+( cd / && SHIPYARD_VERSION=1.2.345 OUT="$O" DIST="$T/dist" UPD_APP="$A" sh "$REPO/package-toolchain.sh" ) > "$T/pkg.log" 2>&1 \
   || { cat "$T/pkg.log" >&2; fail "package-toolchain.sh failed"; }
 pkg="$(ls "$T/dist"/swift-toolchain-*.pkg)"
 X="$T/x"; pkgutil --expand "$pkg" "$X" || fail "pkgutil --expand failed"
+grep -Eq 'identifier="dev.mavergreen.base".*version="1.2.345"' "$X/mavergreen-base.pkg/PackageInfo" \
+  || fail "the toolchain archive did not use the run's Shipyard base version"
 comp=""
 for c in "$X"/*.pkg; do
   if grep -q 'identifier="dev.mavergreen.swift-toolchain"' "$c/PackageInfo"; then comp="$c"; fi

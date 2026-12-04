@@ -66,12 +66,16 @@ sh "$SHIPYARD/build_component_pkg.sh" --root "$OUT" --identifier "$IDENTIFIER" -
   --install-location / --out "$DIST/swift-runtime-component.pkg" >/dev/null
 
 echo ">> product archive with 10.9.5 floor (shared helper)"
+# The workflow names the Shipyard release used by this run. Linux's installed CMake metadata
+# may carry the project's default version instead of that release's version.
+set --
+if [ -n "${SHIPYARD_VERSION:-}" ]; then set -- --base-version "$SHIPYARD_VERSION"; fi
 sh "$SHIPYARD/set_install_floor.sh" \
   --identifier "$IDENTIFIER" \
   --title "Mavericks Swift Runtime — Swift core runtime for OS X 10.9" \
   --component "$DIST/swift-runtime-component.pkg" \
   --out "$DIST/${NAME}.pkg" \
-  --resources "$RES" --welcome Welcome.html --license LICENSE.txt --host-arch x86_64 --require-scripts
+  --resources "$RES" --welcome Welcome.html --license LICENSE.txt --host-arch x86_64 "$@" --require-scripts
 
 # The component pkg is an intermediate (no 10.9.5 OS floor -- installing it directly would bypass the
 # gate). Only the product archive ships; drop the intermediate so it can't leak into the release glob.

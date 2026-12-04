@@ -225,10 +225,12 @@ grep -q "$T/missing/swift-runtime-updater.app" "$T/noupd.log" \
 [ -z "$(ls "$T/dist-noupd"/swift-runtime-*.pkg 2>/dev/null)" ] || fail "package.sh left a pkg behind after refusing"
 
 echo "-- package.sh packages exactly the prefix, with no updater left from an earlier run, run from /"
-( cd / && OUT="$T/out" DIST="$T/dist" UPD_APP=/nonexistent sh "$REPO/package.sh" ) > "$T/pkg.log" 2>&1 \
+( cd / && SHIPYARD_VERSION=1.2.345 OUT="$T/out" DIST="$T/dist" UPD_APP=/nonexistent sh "$REPO/package.sh" ) > "$T/pkg.log" 2>&1 \
   || { cat "$T/pkg.log" >&2; fail "package.sh failed on the staged layout"; }
 pkg="$(ls "$T/dist"/swift-runtime-*.pkg)"
 expand_pkg "$pkg" "$T/x"
+grep -Eq 'identifier="dev.mavergreen.base".*version="1.2.345"' "$T/x/mavergreen-base.pkg/PackageInfo" \
+  || fail "the runtime archive did not use the run's Shipyard base version"
 payload="$(payload_of)"
 [ "$payload" = "$want_payload" ] || fail "payload is
 $payload
