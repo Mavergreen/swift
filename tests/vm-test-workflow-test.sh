@@ -3,7 +3,8 @@
 # usage: sh tests/vm-test-workflow-test.sh
 #   Every run is accepted on Mac OS X 10.9 by release.yml's vm-test job (id and name vm-test, the required check;
 #   needing version, build-cross and build; publish waits for it), in bundle_mode compile, and the same run's Linux
-#   runtime by release.yml's vm-test-prebuilt (needing version and linux-runtime; publish does not wait), in prebuilt. Each job checks out, fetches what its guest
+#   runtime by release.yml's vm-test-prebuilt (needing version and linux-runtime; publish waits for both), in prebuilt.
+#   Each job checks out, fetches what its guest
 #   installs with .github/actions/vm-test, and boots Mavergreen/mavericks-vm's guest in a step of its own, so the
 #   job itself holds the VM step, its key, its runner, its timeout and its permissions; the action holds no secret.
 #   compile, the release gate: the action downloads swift-cross and swift-native and the previous release; the guest
@@ -12,9 +13,8 @@
 #   swiftc, upstream's tests in it from swift-cross's selftest-support/ (which build-cross uploads), installs
 #   Longboat's latest release and mavericks-clang-22 (whose pkg requires Longboat) before that build, runs the
 #   bundle's --loads and then its gate, and then the native toolchain smoke, a SKIP of which fails. bundle_mode is
-#   checked first, compile or prebuilt and nothing else, and a publishing run never takes prebuilt. prebuilt
-#   (iteration only): the action downloads neither swift-cross nor swift-native nor the previous release, only the
-#   artifact its caller names (a runtime pkg and the bundle built beside it, the same run's); the guest installs
+#   checked first, and the publishing upgrade gate always uses compile mode. For the additional prebuilt gate, the action downloads
+#   the artifact its caller names (a runtime pkg and the bundle built beside it, the same run's); the guest installs
 #   libcxx22 and that runtime pkg alone, holds its receipt, checks the install, launches the runtime's updater once
 #   (dyld must bind every import), installs Longboat, its 10.9 SDK and clang22 (FileCheck), and runs the bundle's
 #   --loads and then, only if that passed, its --gate: no compile in the guest, no toolchain, no smoke. The build
@@ -141,8 +141,11 @@ check() {
     || { echo "release.yml sets SELFTEST_NO_GMALLOC outside the two gates' command lines"; return 1; }
   awk '/^  build-cross:$/ { j = 1; next } /^  [a-z-]+:$/ { j = 0 } j' "$1" | grep -q '^            \${{ env.SWIFT_BUILD }}/dist/selftest-support$' \
     || { echo "build-cross does not upload the self-test's support in swift-cross"; return 1; }
-  awk '/^  publish:$/ { j = 1; next } /^  [a-z-]+:$/ { j = 0 } j' "$1" | grep -q '^    needs: \[.*vm-test.*\]$' \
-    || { echo "publish does not wait for vm-test"; return 1; }
+  awk '/^  publish:$/ { j = 1; next } /^  [a-z-]+:$/ { j = 0 }
+       j && /^    needs: / { sub(/^    needs: /, ""); gsub(/[][ ,]/, " "); for (i = 1; i <= NF; i++) print $i }' "$1" > "$T/publish-needs"
+  for gate in vm-test vm-test-prebuilt; do
+    grep -qx "$gate" "$T/publish-needs" || { echo "publish does not wait for $gate"; return 1; }
+  done
   if grep -qi 'rosetta\|arch -x86_64' "$1" "$2" "$3"; then echo "a workflow still runs something under Rosetta"; return 1; fi
 }
 
@@ -172,7 +175,8 @@ rmutant "a dispatch picks the bundle again" 's/^      local_release:$/      bund
         type: string\
       local_release:/'
 rmutant "build-cross uploads no self-test support" '/^            \${{ env.SWIFT_BUILD }}\/dist\/selftest-support$/d'
-rmutant "publish does not wait for vm-test" 's/^    needs: \[collect, scan, vm-test\]$/    needs: [collect, scan]/'
+rmutant "publish does not wait for vm-test" '/^  publish:$/,/^  vm-test:$/ s/^\(    needs: .*\), vm-test,/\1,/'
+rmutant "publish does not wait for vm-test-prebuilt" '/^  publish:$/,/^  vm-test:$/ s/^\(    needs: .*\), vm-test-prebuilt]/\1]/'
 rmutant "the build job smokes under Rosetta again" 's|^      - name: Build swift-runtime-updater.app|      - name: Toolchain smoke under Rosetta\
         run: true\
       - name: Build swift-runtime-updater.app|'
