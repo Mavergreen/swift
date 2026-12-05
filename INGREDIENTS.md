@@ -378,12 +378,12 @@ compiler builds them, so `make-selftest.sh`'s swift.org-compiler mode skips them
 
 ## Two seeds, one result
 
-CI seeds from the swift.org compiler alone: it compiles the cross toolchain's Swift half (`build-cross`),
-and the cross toolchain then compiles the standard library every package ships and the 10.9 toolchain's
-Swift half (`build`). CI never builds with an earlier Mavergreen release. On OS X 10.9, `self-host.sh`
-rebuilds the 10.9 toolchain with the previous release, and the result must be the release's bytes
-(`self-host.sh --compare`; DEVELOPING.md). These settings, none of them an ingredient Renovate moves, keep
-the two hosts' builds the same bytes:
+CI starts with the signed swift.org Linux compiler. The ELF compiler built from it builds the one
+stdlib every package carries. The official Linux seed compiles the Swift portions of both Darwin
+frontends, using the hash-pinned Darwin Swift resources. The Mavericks frontend links against the
+same-run stdlib. The Apple-silicon frontend links to its host system Swift libraries. CI uses no
+earlier Mavergreen release as a compiler. On OS X 10.9, `self-host.sh --compare` still compares a
+rebuild using the previous release against the shipped toolchain. The build settings are:
 
 - **Archives:** clang22's `llvm-libtool-darwin`, `llvm-ar` and `llvm-ranlib` in `build-toolchain.sh`, its
   `llvm-libtool-darwin` and `llvm-lipo` in `build-builtins.sh`, and its `llvm-ar` and `llvm-ranlib` for the
@@ -458,10 +458,9 @@ from `SWIFT_VERSION` in `pins.env`. `release.yml` derives the version once, with
 The caller declares `own-upstream-paths: pins.env:SWIFT_VERSION` — a *key*, not a path, because both
 kinds of pin live in one file. Without it a Swift bump would publish twice.
 
-A run that publishes, either way, builds cold: `build-cross` and `build` restore no ccache, compile without
-it and save none, and their `ccache statistics` step says so. Only a run that does not publish (a pull
-request's, a push whose release already exists, a dispatch without `local_release`) compiles through ccache,
-for quicker feedback.
+A publishing run builds cold. It builds the Linux bootstrap in the same run, uses no compiler cache,
+and restores, uses and saves no ccache. Feedback runs may use the input-keyed bootstrap cache and
+ccache for the compiler builds.
 
 ## Every Swift bump merges on green, the real-10.9 gate included
 
@@ -595,14 +594,13 @@ next to vm-test's upgrade from the newest release, the next to the one test the 
 - sdk-pin:*/swift-toolchain/lib/swift/macosx/libswiftCore.dylib: the toolchain's stdlib dylibs are the runtime's own bytes but for the one rpath that reaches libcxx22 ("One C++ runtime", above), staged from the one stdlib build (scripts/stage-toolchain.sh), so the runtime's reason above applies verbatim. The compiler, lld and clang beside them record the pinned 10.9 SDK and take no exemption.
 - sdk-pin:*/swift-toolchain/lib/swift/macosx/libswiftSwiftOnoneSupport.dylib: the same stdlib build and the same reason as libswiftCore.dylib's, above.
 - sdk-pin:*/swift-toolchain/lib/swift/macosx/libswift_Concurrency.dylib: the runtime's own bytes too but for that rpath, from the same stdlib build, and the same reason as libswiftCore.dylib's, above; the toolchain ships it so a program's link finds it, as it ships Core's.
-- sdk-pin:*/swift-toolchain-cross/lib/swift/macosx/libswiftCore.dylib: the cross toolchain's stdlib dylibs are the runtime's own bytes too but for that rpath: CI's build-cross job builds the one stdlib, with that cross toolchain, and stages it into all three pkgs, and collect refuses a release whose two toolchains' stdlib and builtins trees differ in a byte, so the runtime's reason above applies verbatim. The compiler, lld and clang beside them are arm64 and record the family's arm64 pin (minOS 11.0, SDK 11.3) and take no exemption.
+- sdk-pin:*/swift-toolchain-cross/lib/swift/macosx/libswiftCore.dylib: the cross toolchain's stdlib dylibs are the runtime's own bytes too but for that rpath: CI's linux-runtime job builds the one stdlib used by all three packages, and collect refuses a release whose two toolchains' stdlib and builtins trees differ in a byte, so the runtime's reason above applies verbatim. The compiler, lld and clang beside them are arm64 and record the family's arm64 pin (minOS 11.0, SDK 11.3) and take no exemption.
 - sdk-pin:*/swift-toolchain-cross/lib/swift/macosx/libswiftSwiftOnoneSupport.dylib: the same stdlib build and the same reason as libswiftCore.dylib's, above.
 - sdk-pin:*/swift-toolchain-cross/lib/swift/macosx/libswift_Concurrency.dylib: the runtime's own bytes too, staged from the one stdlib build into all three pkgs and compared byte for byte by collect, as libswiftCore.dylib's are; the same reason as its, above.
 - floor:swift-toolchain-cross-*.pkg: the cross toolchain runs on an Apple-silicon Mac with macOS 11 or later and only targets 10.9, so its archive's install floor is 11.0 (arm64), not 10.9.5; clang22-cross and rust-cross declare the same.
 - unpinned:.github/actions/vm-test/action.yml: bundle_mode compile (release.yml's vm-test) installs the newest published release's runtime and native toolchain pkgs (`gh release view`, then SHA256SUMS-verified), and this run's over them, because that is the upgrade a user makes: from whatever they have, which is the latest release. A pin would test an upgrade from a version nobody upgrades from once the next one ships. Reconsider if the family keeps more than one supported line at once, when each line's latest is the one to upgrade from. Longboat, which mavericks-clang-22's pkg needs (the gate's FileCheck and the native smoke), comes the same way (`gh release view`, then SHA256SUMS-verified), because clang22's pkg sends a user to Longboat's latest release.
 - on-target:cancellation-gmalloc: vm-test and vm-test-prebuilt run upstream's cancellation_handler_concurrent (-O and -Onone) 20 times each but not under Guard Malloc. In the 2-vCPU guest that run outlasts its 180 s limit or takes the guest's ssh down ("Every Swift bump merges on green", above). On real 10.9 (12 CPUs) it passes in 18 s and 63 s. Exit: drop the skip when the guest gets more vCPUs or gets faster, or if a Guard Malloc bug turns up in task cancellation.
-- macos-runner:release.yml:build-cross: builds the cross toolchain, which runs on an Apple-silicon Mac, natively on this arm64 runner (its smoke runs there too), and the stdlib and runtime every pkg ships with it; release.yml's linux-runtime job builds the same runtime on Linux, and its equivalence job compares the two; exit: LLVM and the Swift compiler cross-build as darwin binaries on Linux.
-- macos-runner:release.yml:build: builds the native toolchain, a 10.9 x86_64 program, with build-cross's cross toolchain, which runs only on macOS; exit: LLVM and the Swift compiler cross-build as darwin binaries on Linux.
+- macos-runner:release.yml:on-apple-silicon: runs the macOS test suite and the exact staged arm64 Swift toolchain natively and verifies the Apple signature on the swift.org installer shipped by the first release of an upstream version; exit when a supported alternative can run the Apple-silicon compiler and verify the Apple installer identity with the same guarantees.
 - version:upstream-swift-*.pkg: mirrored verbatim from swift.org, so its version is upstream's own
   (`6.4.20260913101` for 6.4.0). Rewriting it would break the correspondence with download.swift.org
   that the mirror exists to keep checkable.

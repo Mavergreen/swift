@@ -83,6 +83,9 @@ else
   echo "   (no updater app at $UPD_APP; packaging the toolchain only)"
 fi
 sh "$SHIPYARD/stage_product.sh" "$@"
+# The staged updater can inherit private modes from CMake or its input cache.
+# The installed payload must be readable and its directories traversable.
+find "$OUT" \( -type d -o -type f \) -exec chmod a+rX {} +
 
 sh "$SHIPYARD/build_component_pkg.sh" --root "$OUT" --identifier "$IDENTIFIER" --version "$VERSION" \
   --scripts "$SCR" --install-location / --out "$DIST/$PRODUCT-component.pkg" >/dev/null

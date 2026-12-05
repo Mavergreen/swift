@@ -270,6 +270,19 @@ done
 [ "$(readlink "$T/xout/$X/bin/clang++")" = clang ] || fail "cross bin/clang++ is not a link to clang"
 [ -x "$T/xout/$X/bin/swiftc" ] || fail "cross swiftc not executable"
 
+echo "-- a private build stages a toolchain ordinary users can run"
+chmod 700 "$W/swift-arm64/bin/swift-frontend"
+chmod 600 "$W/stdlib-build/lib/swift/macosx/x86_64/libswiftCore.dylib"
+(
+  umask 077 &&
+    STAGE_HOST=arm64 SWIFT_WORK="$W" sh "$REPO/scripts/stage-toolchain.sh" --recaulk "$W/recaulk" "$T/private-out"
+) || fail "staging from a private build failed"
+private="$T/private-out/$X"
+[ -n "$(find "$private/bin/swift-frontend" -perm -055 -print)" ] || fail "the staged frontend is private"
+[ -n "$(find "$private/lib/swift/macosx/libswiftCore.dylib" -perm -044 -print)" ] || fail "the staged dylib is private"
+[ -z "$(find "$T/private-out/usr" -type d ! -perm -055 -print)" ] || fail "the staged payload contains a private directory"
+[ -n "$(find "$W/swift-arm64/bin/swift-frontend" -perm 700 -print)" ] || fail "staging changed the build input's mode"
+
 echo "-- Linux gets the stamp from the host materializer and stages the target executable"
 mkdir -p "$T/linux-shipyard" "$T/recaulk-cache/$RECAULK_VERSION"
 cp "$SHIPYARD_SCRIPTS/fetch_sdk.sh" "$SHIPYARD_SCRIPTS/mavericks_fetch.sh" "$SHIPYARD_SCRIPTS/sdk-pins.sh" "$T/linux-shipyard/"

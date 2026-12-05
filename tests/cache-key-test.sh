@@ -96,7 +96,7 @@ K0="$(key)" || fail "--hash failed: $K0"
 printf '%s\n' "$K0" | grep -qxE '[0-9a-f]{64}' || fail "--hash printed '$K0', not one SHA-256"
 [ "$(key)" = "$K0" ] || fail "--hash is not the same twice"
 changes() { printf '\n# changed\n' >> "$R/$1"; k="$(key)" || fail "--hash failed after changing $1"; cp "$REPO/$1" "$R/$1"; [ "$k" != "$K0" ]; }
-for f in build-toolchain.sh lib.sh "$(cd "$REPO" && ls patches/llvm/0007-*.patch)" pins.env components/clang22/version; do
+for f in build-toolchain.sh lib.sh scripts/linux-compiler-handoff.sh "$(cd "$REPO" && ls patches/llvm/0007-*.patch)" pins.env components/clang22/version; do
   changes "$f" || fail "a change to $f leaves the compiler's cache key as it was"
 done
 for f in "$(cd "$REPO" && ls patches/runtime/*.patch | head -1)" tests/cache-key-test.sh build.sh; do

@@ -140,6 +140,8 @@ if [ "$(uname -s)" = Linux ]; then
 fi
 
 P="$OUT/usr/local/mavergreen/$TH_PRODUCT"
+# Package payload directories must be traversable after installing as root.
+umask 022
 rm -rf "$OUT/usr"
 CLANG_V="$(basename "$(dirname "$CLANG_INC")")"
 mkdir -p "$P/bin" "$P/libexec/mavergreen-swift" "$P/lib/swift/macosx" "$P/lib/clang/$CLANG_V/lib/darwin" "$P/lib/recaulk" \
@@ -215,3 +217,7 @@ done
 cp "$HERE/LICENSE" "$P/share/doc/LICENSE.txt"
 cp "$W/llvm-project/llvm/LICENSE.TXT" "$P/share/doc/LICENSE-LLVM.txt"
 cp "$HERE/NOTICE" "$P/share/doc/NOTICE"
+
+# cp retains restrictions from private compiler output. Make the staged copy
+# readable and preserve execute permission on the files that were executable.
+find "$P" \( -type d -o -type f \) -exec chmod a+rX,go-w {} +

@@ -54,6 +54,9 @@ else
   echo "   (no updater app at $UPD_APP; packaging runtime only -- build it: shipyard-cmake --build \"\$SWIFT_BUILD/build/updater\")"
 fi
 sh "$SHIPYARD/stage_product.sh" "$@"
+# The staged updater can inherit private modes from CMake or its input cache.
+# The installed payload must be readable and its directories traversable.
+find "$OUT" \( -type d -o -type f \) -exec chmod a+rX {} +
 # A pkg installs each entry's mode as staged, the payload root's onto / itself, so nothing it ships may be
 # writable by group or other. Checked here, on the final tree: stage-runtime.sh stages the runtime 0755 and
 # 0644 under any umask, and stage_product.sh has just added the manifest, the updater and its LaunchAgent.

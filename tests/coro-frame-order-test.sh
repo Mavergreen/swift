@@ -11,7 +11,7 @@
 #   build.sh's stdlib-build ($MAVERICKS_BUILD_ROOT/swift/work/stdlib-build/lib/swift), else
 #   CORO_RESOURCE_DIR; the SDK is shipyard's fetch_sdk.sh's 10.9 SDK, or CORO_SDK.
 #   SKIPs (77) with no such compiler or stdlib, or a compiler this host cannot run; with
-#   CORO_FRAME_ORDER_REQUIRED=1 (release.yml's build job, on the same run's cross toolchain) each of those
+#   CORO_FRAME_ORDER_REQUIRED=1 (release.yml's Linux runtime and Apple-silicon jobs) each of those
 #   fails instead. It is host-agnostic all the same: the script runs on any host, and what it needs is a
 #   compiler and stdlib, not an OS, so a host without them skips it like any test whose input is absent.
 set -eu

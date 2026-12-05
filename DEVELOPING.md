@@ -7,26 +7,25 @@ install the packages.
 ## How a release is built
 
 One pin (`pins.env`), three packages: the runtime, the toolchain that runs on 10.9, and the cross
-toolchain that runs on an Apple-silicon Mac. CI (`.github/workflows/release.yml`) builds them in two
-jobs, one after the other:
+toolchain that runs on an Apple-silicon Mac. CI builds all three on Ubuntu 24.04 in
+[`release.yml`](.github/workflows/release.yml).
 
-1. `build-cross`: the swift.org compiler of the pinned release compiles the cross toolchain's Swift half.
-   That is CI's one seed. The cross toolchain then builds the standard library and the runtime, once,
-   for all three packages.
-2. `build`: the same run's cross toolchain compiles the 10.9 toolchain's Swift half. Its C++ half is
-   compiled by mavericks-clang-22. Its standard library and builtins are the cross package's own bytes.
+1. The signed Swift.org Linux seed bootstraps the ELF Swift compiler, native LLVM build tools and
+   compiler-rt builtins. `linux-runtime` uses that compiler to build one standard library and runtime.
+2. `darwin-llvm` builds each target's LLVM, Clang, LLD and dsymutil. The two frontend jobs use the
+   pinned upstream Linux seed, ELF helpers and Darwin Swift resources. Both packages stage the
+   Linux runtime job's stdlib and builtins. `collect` compares their complete digests.
+3. `on-apple-silicon` runs the macOS test suite and the staged cross compiler and verifies the upstream installer signature for
+   first releases. The Mavericks guests exercise both the prebuilt test bundle and a real upgrade
+   to the installed runtime and toolchain. Publishing waits for both guest gates and the key scan.
 
-A run that publishes builds both jobs cold. Only a run that does not publish, whatever started it,
-compiles through ccache (INGREDIENTS.md says when a run publishes).
-
-CI never builds with an earlier Mavergreen release. On OS X 10.9, `self-host.sh` rebuilds the 10.9
-toolchain with the previous release, the only Swift compiler that runs there. The two chains share no
-seed, so a 10.9 rebuild that is the release's bytes shows that neither seed changed what it built.
+Publishing builds cold. Only feedback runs restore the input-keyed Linux bootstrap and use ccache.
+On OS X 10.9, `self-host.sh --compare` remains available to compare a rebuild with the release.
 
 Two builds of one source agree only when nothing of the machine that built them reaches the output.
 Each of these pins removes one such difference:
 
-- the same mavericks-clang-22 release on both hosts: its cross package in CI, its native package on
+- the same mavericks-clang-22 release on both hosts: its Linux archive in CI, its native package on
   10.9;
 - its `llvm-libtool-darwin`, `llvm-ar`, `llvm-ranlib` and `llvm-lipo` make every archive the toolchains
   and the standard library link. Apple's tools differ between 10.9 and a modern Mac, and an archive's
@@ -267,25 +266,22 @@ clang22's `llvm-install-name-tool` (`CLANG22_PREFIX`) or `INSTALL_NAME_TOOL`. No
 differently by host, by the order the C++ library that built the compiler sorts in; llvm patch 0007 makes
 every host's compiler lay them out alike (`tests/coro-frame-order-test.sh`), and a Linux-built bundle has
 not been compared byte for byte with a Mac-built one since. `.github/actions/vm-test`'s
-`bundle_mode: prebuilt` is for gating such a bundle against a runtime pkg, for iteration only; a release is
-always gated by the bundle compiled in the guest (`compile`).
+`bundle_mode: prebuilt` gates the Linux-built bundle and its runtime package. Publishing also
+requires `bundle_mode: compile`, which builds the bundle with the upgraded compiler in the guest.
 
-The runtime pkg builds on Linux as on a Mac. Its updater is built by `scripts/build-runtime-updater.sh`, which
-release.yml's build-cross runs too, clang22's on either host; Linux has no `shipyard-cmake`, so `cmake` with
-`-DMavericksShipyard_DIR` naming the shipyard checkout stands in. Then `REQUIRE_UPDATER=1 ./package.sh`.
+The runtime updater is built by `scripts/build-runtime-updater.sh` with clang22 on either host.
+On Linux, `MavericksShipyard_DIR` names the Shipyard CMake package. Then `REQUIRE_UPDATER=1 ./package.sh`.
 shipyard's `build_component_pkg.sh` and `set_install_floor.sh` build the pkg, so the same payload, updater and
 `SOURCE_DATE_EPOCH` give the same bytes on both hosts. A pkg installs each mode as staged, so `stage-runtime.sh`
-stages under umask 022, and `package.sh` refuses a group- or world-writable entry.
+stages under umask 022. Toolchain staging also restores public read and executable permissions on copied files from private build directories.
 
 ### In CI
 
-release.yml does all of this on every push, at the run's version, in jobs on Linux runners only, off the release's
-path: `linux-runtime` builds the pkg and the bundle, `vm-test-prebuilt` gates them on 10.9, and `equivalence`
-compares that runtime pkg with build-cross's (`scripts/equivalence-warnings.sh`: warnings, never a failure).
-publish waits for none of them. The Linux-hosted compiler is cached under a key `scripts/compiler-cache-inputs.sh`
-computes from every file its build reads (`COMPILER_BUILD`, in release.yml's `env`, names the scripts), so only a
-change to one of them rebuilds it: cold, in three `linux-compiler-*` jobs
-(`build-toolchain.sh --stop-after llvm` ends the second), because the whole build is longer than one job may run.
+`linux-runtime` builds the shipped runtime, the common Darwin toolchain inputs, and the prebuilt
+bundle. The Linux-hosted compiler cache key hashes its inputs with `scripts/compiler-cache-inputs.sh`
+and `COMPILER_BUILD`. On a miss, the three `linux-compiler-*` jobs hand their work on in same-run archives.
+Publishing always uses that same-run bootstrap. The independent Mac runtime is no longer built
+in CI. `scripts/equivalence-warnings.sh` still compares independently built runtime packages.
 
 ## Building the Darwin toolchains on Linux
 

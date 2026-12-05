@@ -1,0 +1,47 @@
+name: Set up the Linux Darwin build
+description: Use the run's pinned Shipyard, clang22 and consistent build paths for a Darwin toolchain build.
+inputs:
+  shipyard:
+    description: Shipyard release selected by linux-compiler-probe
+    required: true
+  version:
+    description: Swift release version selected by version
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v7
+      with:
+        repository: Mavergreen/shipyard
+        ref: v${{ inputs.shipyard }}
+        path: .shipyard
+        persist-credentials: false
+    - id: clang22
+      shell: bash
+      run: echo "product=clang22@$(cat components/clang22/version)" >> "$GITHUB_OUTPUT"
+    - uses: ./.shipyard/.github/actions/install
+      with:
+        products: ${{ steps.clang22.outputs.product }}
+    - name: Prepare the Linux Darwin build
+      shell: bash
+      env:
+        SHIPYARD: ${{ inputs.shipyard }}
+        VERSION_IN: ${{ inputs.version }}
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq libarchive-tools ninja-build ccache uuid-dev pkg-config
+        B="$RUNNER_TEMP/mm-build"
+        CL="$(./fetch-clang22.sh)"
+        {
+          echo "SHIPYARD_VERSION=$SHIPYARD"
+          echo "MAVERICKS_BUILD_ROOT=$B"
+          echo "SWIFT_BUILD=$B/swift"
+          echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
+          echo "LIPO=$CL/bin/llvm-lipo"
+          echo "OTOOL=$CL/bin/llvm-otool"
+          echo "NM=$CL/bin/llvm-nm"
+          echo "STRINGS=$CL/bin/llvm-strings"
+        } >> "$GITHUB_ENV"
+        sh scripts/derive-upstream-version.sh
+        printf '%s\n' "$VERSION_IN" > VERSION
+        sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh" --record

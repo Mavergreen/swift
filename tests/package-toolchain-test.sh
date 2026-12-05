@@ -47,6 +47,7 @@ mkdir -p "$A/Contents/MacOS"
 printf '#!/bin/sh\n' > "$A/Contents/MacOS/swift-toolchain-updater"; chmod +x "$A/Contents/MacOS/swift-toolchain-updater"
 /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string dev.mavergreen.swift-toolchain.updater" \
   -c "Add :SUFeedURL string $FEED" "$A/Contents/Info.plist" >/dev/null
+chmod 600 "$A/Contents/Info.plist"
 
 echo "-- with REQUIRE_UPDATER=1 and no updater, it refuses, naming the updater"
 rc=0; ( cd / && OUT="$O" DIST="$T/dist-noupd" UPD_APP="$T/missing/swift-toolchain-updater.app" REQUIRE_UPDATER=1 \
@@ -82,6 +83,7 @@ $got
 wanted
 $want"
 V="$T/vol"; mkdir -p "$V"; tar -xf "$comp/Payload" -C "$V" || fail "cannot extract the payload"
+[ -n "$(find "$V/$U/Contents/Info.plist" -perm -044 -print)" ] || fail "packaged updater Info.plist is private"
 M="$V/$P/mavergreen.plist"
 pb() { /usr/libexec/PlistBuddy -c "Print :$1" "$M" 2>/dev/null; }
 [ "$(pb product)" = swift-toolchain ] || fail "the manifest's product is '$(pb product)'"

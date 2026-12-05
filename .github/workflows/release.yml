@@ -1,42 +1,14 @@
 name: release
 
-# Build libswiftCore FROM SOURCE for OS X 10.9 / x86_64 on a macOS 26 runner, then two Swift toolchains
-# with the same stdlib -- one that runs on 10.9 (build-toolchain.sh) and one that runs on an
-# Apple-silicon Mac and targets 10.9 (build-toolchain.sh --host arm64) -- package each as a .pkg with its
-# own Sparkle updater, sign all three, and attach the .pkgs + signed appcasts to one GitHub Release. Tags
-# ARE the version -- no `v` prefix; see VERSION.
+# Build the ELF bootstrap, runtime, both Darwin toolchains and all three packages on Ubuntu.
+# linux-runtime builds the one stdlib distributed with the runtime and both toolchains.
+# collect compares the toolchains' stdlib and builtins byte for byte before signing each package,
+# rendering its Sparkle feed and checking release conformance.
 #
-# Fifteen jobs: `version` derives the one version every job labels its pkgs with, and decides whether the run
-# publishes; `version-check`, on Linux, checks that version and, for a publishing run, its notes, before any
-# macOS runner starts; `build-cross` builds the
-# cross toolchain, its Swift half compiled by the swift.org compiler (CI's one seed), then the stdlib --
-# built once, by that cross toolchain -- and the runtime pkg; `build` then builds the native toolchain,
-# its Swift half compiled by build-cross's toolchain, and stages build-cross's stdlib and builtins in it;
-# `collect` checks that both toolchains carry those same bytes, signs, renders the feeds and runs
-# conformance over all three pkgs; `scan` and `publish` follow it, and publish also waits for `vm-test`, the
-# acceptance on 10.9 (RELEASE GATING, below). Off the release's path, on Linux runners alone, the one Linux path
-# per push: `linux-compiler-probe`, `-tools`, `-llvm` and `-swift` build the Linux-hosted compiler when its cache
-# misses; `linux-runtime` builds the same commit's runtime, pkg and self-test bundle with it; `vm-test-prebuilt`
-# gates that bundle on 10.9; and `equivalence` compares its pkg with build-cross's, warning of each difference.
-# publish waits for none of them. CI never builds with an earlier
-# release; OS X 10.9 rebuilds the native toolchain with the previous release (self-host.sh), and the
-# two must be the same bytes (docs/superpowers/specs/2026-09-25-t4-self-hosting-design.md).
-#
-# The host build environment is built here too: build-llvm.sh (swiftlang LLVM build support, and the
-# lld that links the runtime), build-builtins.sh (compiler-rt's builtins for 10.9) and
-# mirror-toolchain.sh (the swift.org compiler, signer-verified), all pinned in pins.env.
-#
-# RELEASE GATING: a macOS 26 runner is structurally blind to the 10.9-only behaviour this runtime exists to
-# fix (it needs six source patches for exactly that reason), so ACCEPTANCE happens on Mac OS X 10.9: the
-# vm-test job boots Mavergreen/mavericks-vm's 10.9.5 guest (no Command Line Tools), installs the previous
-# release's runtime and native toolchain pkgs and then this run's over them, as a user's upgrade does,
-# checks the family install (`mavergreen check`), builds the self-test corpus there with the installed
-# swiftc (`SWIFTC=/usr/local/mavergreen/bin/swiftc sh make-selftest.sh`) and runs its gate
-# (`run-selftest.sh --gate`: 500x plus 10x under Guard Malloc, -O and -Onone; one upstream pair without
-# Guard Malloc, INGREDIENTS.md on-target:cancellation-gmalloc), then the native toolchain's
-# smoke (tests/toolchain-smoke-test.sh), natively, on 10.9; publish waits for it. The cross toolchain's
-# smoke runs natively in build-cross, on the arm64 runner; its acceptance (the same corpus built on an
-# Apple-silicon Mac, gated on 10.9) is still by hand.
+# on-apple-silicon runs the staged arm64 compiler and signature-verifies the upstream mirror for
+# a new upstream release. The two Mavericks guests validate the Linux-built prebuilt corpus and
+# the previous-release upgrade, then build and exercise the corpus with the installed compiler.
+# publish waits for both guest gates and the signing-key scan.
 
 on:
   push:
@@ -72,7 +44,7 @@ concurrency:
 env:
   # The scripts the Linux-hosted compiler's build runs, named once: the linux-compiler-* jobs run these, and its
   # cache key hashes what they read (tests/cache-key-test.sh holds the key to them; DEVELOPING.md "In CI").
-  COMPILER_BUILD: build-llvm.sh build-builtins.sh build-toolchain.sh
+  COMPILER_BUILD: build-llvm.sh build-builtins.sh build-toolchain.sh scripts/linux-compiler-handoff.sh
 
 jobs:
   # One version for the whole run, derived once, here, by shipyard's release-version.sh from INGREDIENTS.md's
@@ -163,116 +135,124 @@ jobs:
             --mode "$mode" --publishing ${{ needs.version.outputs.publish == 'true' && 'yes' || 'no' }}
           echo "tag=$t" >> "$GITHUB_OUTPUT"
 
-  # The cross toolchain, the stdlib and the runtime: arm64, macOS 11.0, built natively on this arm64
-  # runner with nothing cross-compiled, its compiler's Swift half compiled by the swift.org compiler --
-  # the one seed. The stdlib every pkg ships is then built ONCE, by that cross toolchain; build stages the
-  # native toolchain with these same bytes, and collect checks that it did.
-  build-cross:
-    needs: [version, version-check]
-    runs-on: macos-26
-    timeout-minutes: 355   # the same cap as build's: LLVM and swift-frontend, hours cold
+  # Each target LLVM build runs on Linux and hands its configured tree to the corresponding frontend job.
+  # The work root, SDK cache and workspace paths are identical on the Ubuntu runners.
+  darwin-llvm:
+    needs: [version, linux-compiler-probe, linux-runtime]
+    if: ${{ !cancelled() && needs.linux-runtime.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions: { contents: read }
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { host: arm64, llvm: llvm-arm64 }
+          - { host: x86_64, llvm: llvm-x86 }
     env:
-      # build-toolchain.sh launches its compilers through ccache, but only in a run that publishes nothing.
-      # spec: INGREDIENTS.md "How a bump reaches a release" -- a publishing run builds cold: it restores, uses
-      # and saves no ccache.
+      MAVERICKS_USE_CCACHE: ${{ needs.version.outputs.publish == 'true' && '0' || '1' }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/linux-darwin
+        with:
+          shipyard: ${{ needs.linux-compiler-probe.outputs.shipyard }}
+          version: ${{ needs.version.outputs.version }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: swift-linux-darwin-inputs
+          path: ${{ runner.temp }}
+      - name: Restore the Linux tools and same-run stdlib
+        run: |
+          mkdir -p "$SWIFT_BUILD"
+          tar --zstd -xf "$RUNNER_TEMP/swift-linux-darwin-inputs.tar.zst" -C "$SWIFT_BUILD"
+          rm "$RUNNER_TEMP/swift-linux-darwin-inputs.tar.zst"
+      - name: Restore LLVM ccache
+        if: env.MAVERICKS_USE_CCACHE == '1'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-darwin-llvm-${{ matrix.host }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-darwin-llvm-${{ matrix.host }}-
+      - name: Build LLVM, clang, lld and dsymutil for the Darwin target
+        id: toolchain
+        env:
+          DARWIN_HOST: ${{ matrix.host }}
+        run: ./build-toolchain.sh --host "$DARWIN_HOST" --stop-after llvm
+      - name: Save LLVM ccache
+        if: ${{ !cancelled() && steps.toolchain.outcome != 'skipped' && env.MAVERICKS_USE_CCACHE == '1' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-darwin-llvm-${{ matrix.host }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Archive the target LLVM work
+        env:
+          DARWIN_HOST: ${{ matrix.host }}
+          DARWIN_LLVM: ${{ matrix.llvm }}
+        run: |
+          sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh"
+          tar --zstd -cf "$RUNNER_TEMP/swift-darwin-llvm-$DARWIN_HOST.tar.zst" -C "$SWIFT_BUILD" "work/$DARWIN_LLVM"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: swift-darwin-llvm-${{ matrix.host }}
+          path: ${{ runner.temp }}/swift-darwin-llvm-${{ matrix.host }}.tar.zst
+          if-no-files-found: error
+          retention-days: 2
+          compression-level: 0
+
+  # The arm64 cross compiler and the runtime used by the release and the Mavericks install gate.
+  build-cross:
+    needs: [version, version-check, linux-compiler-probe, darwin-llvm]
+    if: ${{ !cancelled() && needs.darwin-llvm.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions: { contents: read }
+    timeout-minutes: 355
+    env:
       MAVERICKS_USE_CCACHE: ${{ needs.version.outputs.publish == 'true' && '0' || '1' }}
     outputs:
       digest: ${{ steps.digest.outputs.digest }}
     steps:
       - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/linux-darwin
         with:
-          fetch-depth: 0
-
-      - name: Install mavericks-shipyard
-        uses: Mavergreen/shipyard/.github/actions/install@v1
-
-      - name: Ensure ccache
-        if: env.MAVERICKS_USE_CCACHE == '1'
-        run: command -v ccache >/dev/null 2>&1 || brew install ccache
-
-      # Its own key, disjoint from build's: the arm64 build's objects are not the native build's. The
-      # restore prefix (`ccache-<os>-cross-swift-`) is not a prefix of build's key either.
-      - name: Restore ccache (cross)
-        if: env.MAVERICKS_USE_CCACHE == '1'
-        uses: actions/cache@v6
+          shipyard: ${{ needs.linux-compiler-probe.outputs.shipyard }}
+          version: ${{ needs.version.outputs.version }}
+      - uses: actions/download-artifact@v8
         with:
-          path: ~/Library/Caches/ccache
-          key: ccache-${{ runner.os }}-cross-swift-${{ hashFiles('pins.env','patches/**','build-toolchain.sh','lib.sh') }}
-          restore-keys: ccache-${{ runner.os }}-cross-swift-
-
-      - name: Record the pre-build tree
-        run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh" --record
-
-      - name: Build out of tree
+          name: swift-linux-darwin-inputs
+          path: ${{ runner.temp }}
+      - name: Restore the Linux tools and same-run stdlib
         run: |
-          echo "MAVERICKS_BUILD_ROOT=$RUNNER_TEMP/mm-build" >> "$GITHUB_ENV"
-          echo "SWIFT_BUILD=$RUNNER_TEMP/mm-build/swift" >> "$GITHUB_ENV"
-
-      - name: Derive the upstream version from the pin, and pin the version the version job resolved
+          mkdir -p "$SWIFT_BUILD"
+          tar --zstd -xf "$RUNNER_TEMP/swift-linux-darwin-inputs.tar.zst" -C "$SWIFT_BUILD"
+          rm "$RUNNER_TEMP/swift-linux-darwin-inputs.tar.zst"
+      - uses: actions/download-artifact@v8
+        with:
+          name: swift-darwin-llvm-arm64
+          path: ${{ runner.temp }}
+      - name: Restore the target's LLVM build
         run: |
-          sh scripts/derive-upstream-version.sh
-          printf '%s\n' "${{ needs.version.outputs.version }}" > VERSION   # a build product; every later step reads this one
-
-      - name: Build the LLVM build support and lld (TableGen for the cross LLVM; lld links the runtime)
-        run: ./build-llvm.sh
-
-      - name: Fetch the swift.org compiler (verbatim; signer must match pins.env)
-        run: ./mirror-toolchain.sh
-
-      - name: Build compiler-rt's builtins (x86_64, 10.9; the runtime links them, every toolchain ships them)
-        run: ./build-builtins.sh
-
-      # The swift.org compiler's stdlib ships nowhere: it only makes the cross toolchain runnable, so that
-      # the cross toolchain can build the stdlib that does ship (below).
-      - name: Build a first stdlib with the swift.org compiler (to run the cross toolchain; it ships nowhere)
-        run: ./build.sh
-
-      - name: Disk before the toolchain build
-        run: df -h "$RUNNER_TEMP" | tail -1
-
-      - name: Build the cross toolchain (swift-frontend, lld and clang for arm64 / macOS 11; ccache on feedback runs)
+          tar --zstd -xf "$RUNNER_TEMP/swift-darwin-llvm-arm64.tar.zst" -C "$SWIFT_BUILD"
+          rm "$RUNNER_TEMP/swift-darwin-llvm-arm64.tar.zst"
+      - name: Restore frontend ccache
+        if: env.MAVERICKS_USE_CCACHE == '1'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-darwin-swift-arm64-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-darwin-swift-arm64-
+      - name: Build the Darwin Swift frontend
         id: toolchain
         run: ./build-toolchain.sh --host arm64
-
-      - name: ccache statistics
-        if: ${{ !cancelled() && steps.toolchain.outcome != 'skipped' }}
-        run: |
-          if [ "$MAVERICKS_USE_CCACHE" != 1 ]; then echo "a publishing run: built cold, no ccache"
-          elif command -v ccache >/dev/null 2>&1; then ccache -s; else echo "no ccache on PATH: no statistics"; fi
-
-      # As in build: a cold build that fails late must not lose hours of ccache.
-      - name: Save ccache (cross), even when the build or a later step fails
+      - name: Save frontend ccache
         if: ${{ !cancelled() && steps.toolchain.outcome != 'skipped' && env.MAVERICKS_USE_CCACHE == '1' }}
         uses: actions/cache/save@v6
         with:
-          path: ~/Library/Caches/ccache
-          key: ccache-${{ runner.os }}-cross-swift-${{ hashFiles('pins.env','patches/**','build-toolchain.sh','lib.sh') }}-${{ github.run_id }}-${{ github.run_attempt }}
-
-      - name: Stage the cross toolchain with the first stdlib (the stdlib build's host)
-        run: STAGE_HOST=arm64 sh scripts/stage-toolchain.sh "$SWIFT_BUILD/payload/toolchain-cross-seed"
-
-      # The ONE stdlib build: this repo's compiler, the cross toolchain above, builds the stdlib and the
-      # runtime every pkg ships, as a 10.9 Mac builds them with its toolchain (DEVELOPING.md). No pkg
-      # installed that prefix, so its release is declared: the one this run builds.
-      - name: Build the stdlib and the runtime with the cross toolchain (the stdlib every pkg ships)
-        run: |
-          SWIFT_HOST_TOOLCHAIN="$SWIFT_BUILD/payload/toolchain-cross-seed/usr/local/mavergreen/swift-toolchain-cross" \
-          SWIFT_HOST_TOOLCHAIN_VERSION="${{ needs.version.outputs.version }}" ./build.sh
-
-      - name: Compat guard over the runtime (must pass)
-        run: ./scripts/guard.sh "$SWIFT_BUILD/payload/runtime/usr/local/mavergreen/swift-runtime/lib/swift"/*.dylib
-
-      # The same script builds linux-runtime's updater, so both runtime pkgs carry one.
-      - name: Build swift-runtime-updater.app (Cocoa/Sparkle, by clang22; must NOT link Swift)
-        run: sh scripts/build-runtime-updater.sh
-
-      - name: Package runtime .pkg (10.9.5 floor; stages the manifest, updater + LaunchAgent)
-        run: REQUIRE_UPDATER=1 ./package.sh
-
+          path: ${{ runner.temp }}/ccache
+          key: ccache-darwin-swift-arm64-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Stage the cross toolchain payload
-        run: |
-          STAGE_HOST=arm64 sh scripts/stage-toolchain.sh "$SWIFT_BUILD/payload/toolchain-cross"
-          du -sh "$SWIFT_BUILD/payload/toolchain-cross"; df -h "$RUNNER_TEMP" | tail -1
+        run: umask 022 && STAGE_HOST=arm64 sh scripts/stage-toolchain.sh "$SWIFT_BUILD/payload/toolchain-cross"
 
       # Three batches: the four tools are arm64 (the family's arm64 pin, minOS 11.0 and SDK 11.3), the nine
       # stdlib dylibs x86_64 (the 10.9 target, by their declared sdk-pin deviation), and Recaulk's
@@ -303,7 +283,8 @@ jobs:
           # The builtins archive is not executable, so the list above misses it; guard it by name.
           ./scripts/guard.sh "$P"/lib/clang/*/lib/darwin/libclang_rt.osx.a
           # So is Recaulk's, whose members call each other: guarded linked whole (scripts/guard.sh --linked-with).
-          ./scripts/guard.sh --linked-with "$P/bin/ld64.lld" "$P/lib/recaulk/librecaulk.a"
+          ./scripts/guard.sh --linked-with "$SWIFT_BUILD/work/llvm-build/bin/ld64.lld" \
+            "$P/lib/recaulk/librecaulk.a"
 
       - name: Digest the stdlib and builtins the cross toolchain ships
         id: digest
@@ -312,190 +293,138 @@ jobs:
           echo "$d"
           echo "digest=$d" >> "$GITHUB_OUTPUT"
 
-      # The cross toolchain runs natively here, as the native one does on 10.9 in vm-test. A SKIP is a failure.
-      - name: Cross toolchain smoke, native arm64 (the staged swiftc compiles and links; must not skip)
+      - name: Build and package the cross toolchain updater and payload
         run: |
-          rc=0; STAGE_HOST=arm64 sh tests/toolchain-smoke-test.sh || rc=$?
-          [ "$rc" -ne 77 ] || { echo "::error::the cross toolchain smoke SKIPPED, so this run never ran the toolchain it ships"; exit 1; }
-          exit "$rc"
-
-      # arm64 / macOS 11, where the cross toolchain runs (clang22-cross's updater, CLANG_VARIANT=cross).
-      - name: Build swift-toolchain-cross-updater.app (Cocoa/Sparkle, arm64 / macOS 11; must NOT link Swift)
-        run: |
-          # spec: shipyard's "Apple's clang is a declared deviation, never a default" -- this updater still builds with
-          #       /usr/bin/clang; it exits when this step moves to clang22, as swift-runtime-updater's did.
-          shipyard-cmake -S . -B "$SWIFT_BUILD/build/updater-toolchain-cross" -DSWIFT_UPDATER_PRODUCT=swift-toolchain-cross \
-            -DCMAKE_OBJC_COMPILER=/usr/bin/clang -DCMAKE_TOOLCHAIN_FILE="$SHIPYARD_SCRIPTS/../MavericksToolchain.cmake"
-          shipyard-cmake --build "$SWIFT_BUILD/build/updater-toolchain-cross" --target swift-toolchain-cross-updater
-          U="$SWIFT_BUILD/build/updater-toolchain-cross/swift-toolchain-cross-updater.app/Contents/MacOS/swift-toolchain-cross-updater"
-          otool -L "$U" > /tmp/oc.txt
-          cat /tmp/oc.txt
-          ! grep -q 'libswift' /tmp/oc.txt || { echo "::error::cross toolchain updater links a Swift runtime library (self-update circularity)"; exit 1; }
-          [ "$(lipo -archs "$U")" = arm64 ] || { echo "::error::the cross toolchain updater is $(lipo -archs "$U"), not arm64"; exit 1; }
-
-      - name: Package the cross toolchain .pkg (macOS 11 arm64 floor; stages the manifest, updater + LaunchAgent)
-        run: STAGE_HOST=arm64 REQUIRE_UPDATER=1 ./package-toolchain.sh
-
-      # The mirror changes only when Swift does, so it rides the new upstream's first release only
-      # (docs/superpowers/specs/2026-09-24-t1a-one-repo-design.md); INGREDIENTS.md declares its
-      # conformance deviations. This job fetched it (mirror-toolchain.sh), so it attaches it.
-      - name: Attach the swift.org mirror (a new upstream's first release only)
-        if: needs.version.outputs.publish == 'true'
-        run: |
-          case "${{ needs.version.outputs.version }}" in
-            *-mavericks.1)
-              . ./pins.env
-              cp "$SWIFT_BUILD/cache/$TOOLCHAIN_ASSET" "$SWIFT_BUILD/dist/" ;;
-            *) echo "not a -mavericks.1 release: no mirror" ;;
-          esac
-
+          umask 022
+          sh scripts/build-toolchain-updater.sh arm64
+          STAGE_HOST=arm64 REQUIRE_UPDATER=1 ./package-toolchain.sh
+          sh "$SHIPYARD_SCRIPTS/assert_pkg_installs_in_place.sh" "$SWIFT_BUILD"/dist/swift-toolchain-cross-*.pkg
+      - uses: actions/download-artifact@v8
+        with:
+          name: swift-runtime-release
+          path: ${{ env.SWIFT_BUILD }}/dist
       - name: The build must not have written into the source tree
         run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh"
-
-      # The self-test's support (build.sh's payload/selftest-support: the test-support dylibs and their
-      # modules, and upstream's included tests with their compile-lines), for vm-test's bundle; never a
-      # pkg, and collect publishes only what it names, so it rides in dist/ as a directory nothing else reads.
-      - name: Stage the self-test's support for vm-test
-        run: cp -R "$SWIFT_BUILD/payload/selftest-support" "$SWIFT_BUILD/dist/selftest-support"
-
-      # build reads the cross toolchain pkg from this (its compiler's Swift half, and the stdlib and
-      # builtins it stages); collect signs every pkg in it, beside build's. On a -mavericks.1 release it
-      # carries the swift.org mirror too, so build downloads that once per Swift version. vm-test reads
-      # selftest-support/ from it.
-      - name: Upload the runtime and cross toolchain pkgs for build and collect, and the self-test's support for vm-test
-        uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7
         with:
           name: swift-cross
           path: |
             ${{ env.SWIFT_BUILD }}/dist/*.pkg
             ${{ env.SWIFT_BUILD }}/dist/selftest-support
+          if-no-files-found: error
+      - name: Archive the exact staged arm64 toolchain for native smoke
+        run: tar -czf "$RUNNER_TEMP/swift-arm64-smoke.tar.gz" -C "$SWIFT_BUILD" payload/toolchain-cross
+      - uses: actions/upload-artifact@v7
+        with:
+          name: swift-arm64-smoke
+          path: ${{ runner.temp }}/swift-arm64-smoke.tar.gz
+          if-no-files-found: error
+          retention-days: 2
+          compression-level: 0
 
-  # The native toolchain: x86_64, OS X 10.9, cross-compiled with mavericks-clang-22. Its compiler's Swift
-  # half is compiled by build-cross's toolchain, the same run's -- never the swift.org compiler, never an
-  # earlier release -- against the pinned 11.3 SDK, as self-host.sh compiles it on 10.9 with the previous
-  # release; the two seeds share nothing, so a 10.9 build equal to this one is the proof that neither
-  # changed it. Its stdlib and builtins are build-cross's, the cross pkg's own bytes.
-  #
-  # build is main's required check, and GitHub counts a skipped required check as passed: skipped for a
-  # failed build-cross, it let PR 9 (6.4.1) automerge with the 6.4.0 tarball pins. So it runs whatever its
-  # needs did, and its first step fails unless both succeeded.
-  build:
-    needs: [version, build-cross]
-    if: ${{ !cancelled() }}
+  on-apple-silicon:
+    needs: [version, version-check, build-cross]
+    if: ${{ !cancelled() && needs.build-cross.result == 'success' }}
     runs-on: macos-26
-    timeout-minutes: 355   # safety cap under GitHub's 360; the toolchain cross-build is hours cold (mavergreen-clang's cap)
+    permissions: { contents: read }
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - name: Run the repo's tests
+        run: MAVERICKS_BUILD_ROOT="$RUNNER_TEMP/mm-tests" sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh"
+      - uses: actions/download-artifact@v8
+        with:
+          name: swift-arm64-smoke
+          path: ${{ runner.temp }}
+      - name: Run the staged Linux-built toolchain natively
+        run: |
+          test "$(uname -m)" = arm64
+          export MAVERICKS_BUILD_ROOT="$RUNNER_TEMP/mm-build"
+          mkdir -p "$MAVERICKS_BUILD_ROOT/swift"
+          tar -xzf "$RUNNER_TEMP/swift-arm64-smoke.tar.gz" -C "$MAVERICKS_BUILD_ROOT/swift"
+          SWIFT_HOST_TOOLCHAIN="$MAVERICKS_BUILD_ROOT/swift/payload/toolchain-cross/usr/local/mavergreen/swift-toolchain-cross" \
+            CORO_FRAME_ORDER_REQUIRED=1 sh tests/coro-frame-order-test.sh
+          rc=0; STAGE_HOST=arm64 sh tests/toolchain-smoke-test.sh || rc=$?
+          [ "$rc" -ne 77 ] || { echo "::error::the cross toolchain smoke SKIPPED"; exit 1; }
+          exit "$rc"
+      # The upstream installer remains verbatim and Apple signature-verified.
+      - name: Fetch and verify the first-release swift.org mirror
+        if: needs.version.outputs.publish == 'true' && endsWith(needs.version.outputs.version, '-mavericks.1')
+        run: |
+          export MAVERICKS_BUILD_ROOT="$RUNNER_TEMP/mm-build"
+          ./mirror-toolchain.sh
+          . ./pins.env
+          printf '%s  %s\n' "$DARWIN_SEED_PKG_SHA256" "$MAVERICKS_BUILD_ROOT/swift/cache/$TOOLCHAIN_ASSET" | shasum -a 256 -c -
+      - uses: actions/upload-artifact@v7
+        if: needs.version.outputs.publish == 'true' && endsWith(needs.version.outputs.version, '-mavericks.1')
+        with:
+          name: swift-upstream-mirror
+          path: ${{ runner.temp }}/mm-build/swift/cache/upstream-swift-*.pkg
+          if-no-files-found: error
+          compression-level: 0
+
+  # GitHub counts a skipped required check as passed. Build runs on failed needs and rejects them.
+  build:
+    needs: [version, linux-compiler-probe, darwin-llvm, build-cross, on-apple-silicon]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    permissions: { contents: read }
+    timeout-minutes: 355
     env:
-      # build-toolchain.sh launches its compilers through ccache, but only in a run that publishes nothing.
-      # spec: INGREDIENTS.md "How a bump reaches a release" -- a publishing run builds cold: it restores, uses
-      # and saves no ccache.
       MAVERICKS_USE_CCACHE: ${{ needs.version.outputs.publish == 'true' && '0' || '1' }}
     outputs:
       digest: ${{ steps.digest.outputs.digest }}
     steps:
-      - name: Fail unless version and build-cross succeeded
-        if: ${{ needs.version.result != 'success' || needs.build-cross.result != 'success' }}
-        env:
-          VERSION_RESULT: ${{ needs.version.result }}
-          CROSS_RESULT: ${{ needs.build-cross.result }}
+      - name: Fail unless both Linux builds and Apple-silicon acceptance can proceed
+        if: ${{ needs.version.result != 'success' || needs.linux-compiler-probe.result != 'success' || needs.darwin-llvm.result != 'success' || needs.build-cross.result != 'success' || needs.on-apple-silicon.result != 'success' }}
         run: |
-          echo "::error::version: $VERSION_RESULT, build-cross: $CROSS_RESULT -- build, the required check, must not pass"
+          echo "::error::a prerequisite for the required Swift build failed"
           exit 1
-
       - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/linux-darwin
         with:
-          fetch-depth: 0
-
-      - name: Install mavericks-shipyard
-        uses: Mavergreen/shipyard/.github/actions/install@v1
-
-      - name: Ensure ccache
-        if: env.MAVERICKS_USE_CCACHE == '1'
-        run: command -v ccache >/dev/null 2>&1 || brew install ccache
-
-      # Content-addressed, so a stale entry can only miss, never change a result.
-      - name: Restore ccache
-        if: env.MAVERICKS_USE_CCACHE == '1'
-        uses: actions/cache@v6
-        with:
-          path: ~/Library/Caches/ccache
-          key: ccache-${{ runner.os }}-swift-${{ hashFiles('pins.env','patches/**','native-helpers/**','build-toolchain.sh','lib.sh') }}
-          restore-keys: ccache-${{ runner.os }}-swift-
-
-      - name: Record the pre-build tree
-        run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh" --record
-
-      - name: Build out of tree
-        run: |
-          echo "MAVERICKS_BUILD_ROOT=$RUNNER_TEMP/mm-build" >> "$GITHUB_ENV"
-          echo "SWIFT_BUILD=$RUNNER_TEMP/mm-build/swift" >> "$GITHUB_ENV"
-
-      # The shared runner takes the whole top-level suite, so a newly added test runs the day it
-      # lands. run-selftest.sh needs the runtime installed on a real 10.9 box, so here it exits 77
-      # and is reported SKIP rather than failing a run that was never going to have one.
-      - name: Run the repo's tests
-        run: sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh"
-
-      - name: Derive the upstream version from the pin, and pin the version the version job resolved
-        run: |
-          sh scripts/derive-upstream-version.sh
-          printf '%s\n' "${{ needs.version.outputs.version }}" > VERSION   # a build product; every later step reads this one
-
-      # Only build-toolchain.sh compiles through ccache. Every input is pinned and verified, so
-      # correctness never depends on cache state.
-      - name: Build the LLVM build support (TableGen and the native helpers' LLVM, for the cross build)
-        run: ./build-llvm.sh
-
+          shipyard: ${{ needs.linux-compiler-probe.outputs.shipyard }}
+          version: ${{ needs.version.outputs.version }}
       - uses: actions/download-artifact@v8
-        with: { name: swift-cross, path: "${{ runner.temp }}/cross-dist" }
-
-      # The pkg this release ships, unpacked as lib.sh's pkg_extract_product lays it out: the compiler
-      # that compiles this toolchain's Swift half, and the stdlib and builtins this toolchain stages.
-      # scripts/outdir.sh first: pkg_extract_product refuses to rm -rf its out-dir without its guard;
-      # msc.sh for shipyard's stevedore, which reads the pkg.
-      - name: Unpack the same run's cross toolchain
+        with:
+          name: swift-linux-darwin-inputs
+          path: ${{ runner.temp }}
+      - name: Restore the Linux tools and same-run stdlib
         run: |
-          . ./scripts/outdir.sh
-          . ./msc.sh
-          . ./lib.sh
-          X="$(pkg_extract_product "$(ls "$RUNNER_TEMP"/cross-dist/swift-toolchain-cross-*.pkg)" swift-toolchain-cross "$RUNNER_TEMP/cross-toolchain")"
-          "$X/bin/swift-frontend" -version
-          echo "SWIFT_HOST_TOOLCHAIN=$X" >> "$GITHUB_ENV"
-
-      # llvm patch 0007: the cross toolchain lays out an optimized async function's frame in the order the
-      # IR alone decides. Required here, so a missing compiler or stdlib fails the step rather than skips it.
-      - name: Coroutine frame layout of the same run's cross toolchain
+          mkdir -p "$SWIFT_BUILD"
+          tar --zstd -xf "$RUNNER_TEMP/swift-linux-darwin-inputs.tar.zst" -C "$SWIFT_BUILD"
+          rm "$RUNNER_TEMP/swift-linux-darwin-inputs.tar.zst"
+      - uses: actions/download-artifact@v8
+        with:
+          name: swift-darwin-llvm-x86_64
+          path: ${{ runner.temp }}
+      - name: Restore the target's LLVM build
         run: |
-          CORO_FRAME_ORDER_REQUIRED=1 sh tests/coro-frame-order-test.sh
-
-      - name: Disk before the toolchain build
-        run: df -h "$RUNNER_TEMP" | tail -1
-
-      - name: Build the native toolchain (swift-frontend, lld and clang for 10.9; its Swift half by the cross toolchain; ccache on feedback runs)
+          tar --zstd -xf "$RUNNER_TEMP/swift-darwin-llvm-x86_64.tar.zst" -C "$SWIFT_BUILD"
+          rm "$RUNNER_TEMP/swift-darwin-llvm-x86_64.tar.zst"
+      - name: Restore frontend ccache
+        if: env.MAVERICKS_USE_CCACHE == '1'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-darwin-swift-x86_64-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-darwin-swift-x86_64-
+      - name: Build the Darwin Swift frontend
         id: toolchain
-        run: ./build-toolchain.sh
-
-      # Whether a warm run hits the cache shows here first; absent ccache is no failure.
-      - name: ccache statistics
-        if: ${{ !cancelled() && steps.toolchain.outcome != 'skipped' }}
-        run: |
-          if [ "$MAVERICKS_USE_CCACHE" != 1 ]; then echo "a publishing run: built cold, no ccache"
-          elif command -v ccache >/dev/null 2>&1; then ccache -s; else echo "no ccache on PATH: no statistics"; fi
-
-      # The restore step saves only when the whole job succeeds, and a cold build that fails late would
-      # lose hours of ccache (mavergreen-clang's pattern: a cache key can never be overwritten, so this
-      # saves under a per-run key the restore prefix finds).
-      - name: Save ccache, even when the build or a later step fails
+        run: ./build-toolchain.sh --host x86_64
+      - name: Save frontend ccache
         if: ${{ !cancelled() && steps.toolchain.outcome != 'skipped' && env.MAVERICKS_USE_CCACHE == '1' }}
         uses: actions/cache/save@v6
         with:
-          path: ~/Library/Caches/ccache
-          key: ccache-${{ runner.os }}-swift-${{ hashFiles('pins.env','patches/**','native-helpers/**','build-toolchain.sh','lib.sh') }}-${{ github.run_id }}-${{ github.run_attempt }}
-
-      - name: Stage the toolchain payload (the cross pkg's stdlib and builtins)
-        run: |
-          sh scripts/stage-toolchain.sh --stdlib "$SWIFT_HOST_TOOLCHAIN/lib/swift" \
-            --builtins "$(ls "$SWIFT_HOST_TOOLCHAIN"/lib/clang/*/lib/darwin/libclang_rt.osx.a)" "$SWIFT_BUILD/payload/toolchain"
-          du -sh "$SWIFT_BUILD/payload/toolchain"; df -h "$RUNNER_TEMP" | tail -1
+          path: ${{ runner.temp }}/ccache
+          key: ccache-darwin-swift-x86_64-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Stage the Mavericks toolchain with the same-run stdlib and builtins
+        run: umask 022 && STAGE_HOST=x86_64 sh scripts/stage-toolchain.sh "$SWIFT_BUILD/payload/toolchain"
 
       # collect compares this with build-cross's: the two toolchain pkgs must carry the same stdlib (its
       # dylibs, the swiftmodules whose inlinable code lands in every program, the shims) and builtins
@@ -526,38 +455,28 @@ jobs:
           # The builtins archive is not executable, so the list above misses it; guard it by name.
           ./scripts/guard.sh "$SWIFT_BUILD"/payload/toolchain/usr/local/mavergreen/swift-toolchain/lib/clang/*/lib/darwin/libclang_rt.osx.a
           # So is Recaulk's, whose members call each other: guarded linked whole (scripts/guard.sh --linked-with),
-          # by the cross toolchain's lld, which runs on this runner.
-          ./scripts/guard.sh --linked-with "$SWIFT_HOST_TOOLCHAIN/bin/ld64.lld" \
+          # by the LLVM build support linker, which runs on Linux.
+          ./scripts/guard.sh --linked-with "$SWIFT_BUILD/work/llvm-build/bin/ld64.lld" \
             "$SWIFT_BUILD/payload/toolchain/usr/local/mavergreen/swift-toolchain/lib/recaulk/librecaulk.a"
 
-      - name: Build swift-toolchain-updater.app (Cocoa/Sparkle; must NOT link Swift)
+      - name: Build and package the Mavericks toolchain updater and payload
         run: |
-          # spec: shipyard's "Apple's clang is a declared deviation, never a default" -- this updater still builds with
-          #       /usr/bin/clang; it exits when this step moves to clang22, as swift-runtime-updater's did.
-          shipyard-cmake -S . -B "$SWIFT_BUILD/build/updater-toolchain" -DSWIFT_UPDATER_PRODUCT=swift-toolchain \
-            -DCMAKE_OBJC_COMPILER=/usr/bin/clang -DCMAKE_TOOLCHAIN_FILE="$SHIPYARD_SCRIPTS/../MavericksToolchain.cmake"
-          shipyard-cmake --build "$SWIFT_BUILD/build/updater-toolchain" --target swift-toolchain-updater
-          otool -L "$SWIFT_BUILD/build/updater-toolchain/swift-toolchain-updater.app/Contents/MacOS/swift-toolchain-updater" > /tmp/ot.txt
-          cat /tmp/ot.txt
-          ! grep -q 'libswift' /tmp/ot.txt || { echo "::error::toolchain updater links a Swift runtime library (self-update circularity)"; exit 1; }
-
-      - name: Package the toolchain .pkg (10.9.5 floor; stages the manifest, updater + LaunchAgent)
-        run: REQUIRE_UPDATER=1 ./package-toolchain.sh
-
+          umask 022
+          sh scripts/build-toolchain-updater.sh x86_64
+          STAGE_HOST=x86_64 REQUIRE_UPDATER=1 ./package-toolchain.sh
+          sh "$SHIPYARD_SCRIPTS/assert_pkg_installs_in_place.sh" "$SWIFT_BUILD"/dist/swift-toolchain-[0-9]*.pkg
       - name: The build must not have written into the source tree
         run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh"
-
-      # collect signs this, beside build-cross's, and publishes all of them as the artifact `swift`.
-      - name: Upload the native toolchain pkg for collect
-        uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7
         with:
           name: swift-native
-          path: ${{ env.SWIFT_BUILD }}/dist/*.pkg
+          path: ${{ env.SWIFT_BUILD }}/dist/swift-toolchain-[0-9]*.pkg
+          if-no-files-found: error
 
-  # All three pkgs exist only here, so this is where the two toolchains are compared, and where the
-  # release is signed and checked as a whole (mavergreen-clang's collect).
+  # Sign and check all packages together after comparing the staged stdlib and builtins.
   collect:
-    needs: [version, build, build-cross]
+    needs: [version, linux-compiler-probe, build, build-cross, on-apple-silicon]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     outputs:
       version: ${{ needs.version.outputs.version }}
@@ -583,8 +502,15 @@ jobs:
           toolchain_digests_agree "$NATIVE_DIGEST" "$CROSS_DIGEST" \
             || { echo "::error::the native and cross toolchains do not carry the same stdlib and builtins"; exit 1; }
 
-      - name: Install mavericks-shipyard
-        uses: Mavergreen/shipyard/.github/actions/install@v1
+      - name: Check out the build's Shipyard release
+        uses: actions/checkout@v7
+        with:
+          repository: Mavergreen/shipyard
+          ref: v${{ needs.linux-compiler-probe.outputs.shipyard }}
+          path: .shipyard
+          persist-credentials: false
+      - name: Install the build's Shipyard release
+        uses: ./.shipyard/.github/actions/install
 
       - name: Derive the upstream version from the pin, and pin the version the version job resolved
         run: |
@@ -596,6 +522,10 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with: { name: swift-cross, path: dist }
+
+      - uses: actions/download-artifact@v8
+        if: needs.version.outputs.publish == 'true' && endsWith(needs.version.outputs.version, '-mavericks.1')
+        with: { name: swift-upstream-mirror, path: dist }
 
       # One generator call writes the one file the appcasts below and the Release body all read --
       # title, the checked sentences under release-notes/swift-runtime/$VER/, What changed, Build
@@ -689,8 +619,8 @@ jobs:
       SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
 
   publish:
-    needs: [collect, scan, vm-test]
-    if: needs.collect.outputs.publish == 'true'
+    needs: [collect, scan, vm-test, vm-test-prebuilt]
+    if: ${{ !cancelled() && needs.collect.result == 'success' && needs.scan.result == 'success' && needs.vm-test.result == 'success' && needs.vm-test-prebuilt.result == 'success' && needs.collect.outputs.publish == 'true' }}
     permissions:
       contents: write
     uses: Mavergreen/shipyard/.github/workflows/publish-release.yml@v1
@@ -713,6 +643,7 @@ jobs:
   vm-test:
     name: vm-test
     needs: [version, build-cross, build]
+    if: ${{ !cancelled() && needs.version.result == 'success' && needs.build-cross.result == 'success' && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 355   # sized in INGREDIENTS ("Every Swift bump merges on green"): 406 binaries to compile and gate, about 215 min at worst; GitHub allows 360
     permissions:
@@ -757,9 +688,8 @@ jobs:
             # platform: mavericks-clang-22 .35+ (components/clang22/version) has a preinstall that refuses without Longboat's 10.9 SDK installed as dev.mavergreen.longboat.sdk10-9, the name Longboat 20261129.1+ gives it by default.
             sudo /usr/local/mavergreen/bin/longboat sdk install 10.9
             install clang22/mavericks-clang-22-native-*.pkg
-            # Upstream's tests too (dist/selftest-support, build-cross's). Their support modules are binary
-            # .swiftmodule files, which only the compiler that wrote them reads: build-cross's cross toolchain,
-            # this release's Swift, as the native swiftc installed above is.
+            # The same-run Linux runtime job built upstream's support modules with this release's Swift
+            # compiler, so the upgraded swiftc can read them and compile the upstream cases.
             SWIFTC=/usr/local/mavergreen/bin/swiftc SELFTEST_SUPPORT="$PWD/dist/selftest-support" MAVERICKS_BUILD_ROOT="$HOME/mm-build" DIST="$PWD/gate" sh make-selftest.sh
             # platform: Guard Malloc makes cancellation_handler_concurrent too slow for the 2-vCPU guest; real 10.9 covers it (INGREDIENTS.md on-target:cancellation-gmalloc).
             # platform: 10.9's sh (bash 3.2.53) has a set -e that does not stop for a failing ( ... && ... ) subshell.
@@ -787,12 +717,14 @@ jobs:
   # 2 h 24 min (build-llvm.sh 30 min, LLVM 65, swift-frontend 49) and a 4-vCPU runner takes about three times that,
   # more than GitHub's six hours for one job. Each hands its work dirs to the next as a same-run artifact, a tar that
   # keeps their times, and every job builds under the same path, so CMake's and ninja's records stay true.
-  # Is the compiler cached? Only a lookup: linux-runtime restores it.
+  # Only feedback runs look up this archive. Publishing always takes this run's bootstrap.
   linux-compiler-probe:
-    runs-on: ubuntu-latest
+    needs: [version, version-check]
+    runs-on: ubuntu-24.04
     permissions: { contents: read }
     outputs:
       hit: ${{ steps.probe.outputs.cache-hit }}
+      publish: ${{ needs.version.outputs.publish }}
       shipyard: ${{ steps.shipyard.outputs.version }}
       hash: ${{ steps.inputs.outputs.hash }}
     steps:
@@ -814,14 +746,11 @@ jobs:
           h="$(sh scripts/compiler-cache-inputs.sh --hash $COMPILER_BUILD)"
           echo "hash=$h" >> "$GITHUB_OUTPUT"
       - name: Look the compiler up
+        if: needs.version.outputs.publish != 'true'
         id: probe
         uses: actions/cache/restore@v6
         with:
-          path: |
-            ${{ runner.temp }}/mm-build/swift/work/toolchain-linux
-            ${{ runner.temp }}/mm-build/swift/work/llvm-build/bin/lld
-            ${{ runner.temp }}/mm-build/swift/work/llvm-build/bin/ld64.lld
-            ${{ runner.temp }}/mm-build/swift/out/llvm
+          path: ${{ runner.temp }}/swift-linux-compiler.tar.zst
           key: swift-linux-compiler-${{ runner.os }}-x86_64-${{ steps.inputs.outputs.hash }}
           lookup-only: true
 
@@ -829,11 +758,11 @@ jobs:
   linux-compiler-tools:
     needs: [linux-compiler-probe]
     if: needs.linux-compiler-probe.outputs.hit != 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions: { contents: read }
     timeout-minutes: 355
     env:
-      MAVERICKS_USE_CCACHE: "1"   # build-toolchain.sh launches its compilers through ccache
+      MAVERICKS_USE_CCACHE: ${{ needs.linux-compiler-probe.outputs.publish == 'true' && '0' || '1' }}   # build-toolchain.sh launches its compilers through ccache
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
@@ -901,11 +830,11 @@ jobs:
   linux-compiler-llvm:
     needs: [linux-compiler-probe, linux-compiler-tools]
     if: needs.linux-compiler-probe.outputs.hit != 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions: { contents: read }
     timeout-minutes: 355
     env:
-      MAVERICKS_USE_CCACHE: "1"   # build-toolchain.sh launches its compilers through ccache
+      MAVERICKS_USE_CCACHE: ${{ needs.linux-compiler-probe.outputs.publish == 'true' && '0' || '1' }}   # build-toolchain.sh launches its compilers through ccache
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
@@ -951,6 +880,7 @@ jobs:
           echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
       # Content-addressed, so a stale entry can only miss, never change a result.
       - name: Restore ccache (LLVM)
+        if: env.MAVERICKS_USE_CCACHE == '1'
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/ccache
@@ -966,10 +896,10 @@ jobs:
         id: llvm
         run: ./build-toolchain.sh --host linux --stop-after llvm
       - name: ccache statistics
-        if: ${{ !cancelled() && steps.llvm.outcome != 'skipped' }}
+        if: ${{ !cancelled() && steps.llvm.outcome != 'skipped' && env.MAVERICKS_USE_CCACHE == '1' }}
         run: ccache -s
       - name: Save ccache (LLVM), even when the build failed
-        if: ${{ !cancelled() && steps.llvm.outcome != 'skipped' }}
+        if: ${{ !cancelled() && steps.llvm.outcome != 'skipped' && env.MAVERICKS_USE_CCACHE == '1' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/ccache
@@ -987,11 +917,11 @@ jobs:
   linux-compiler-swift:
     needs: [linux-compiler-probe, linux-compiler-llvm]
     if: needs.linux-compiler-probe.outputs.hit != 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions: { contents: read }
     timeout-minutes: 355
     env:
-      MAVERICKS_USE_CCACHE: "1"   # build-toolchain.sh launches its compilers through ccache
+      MAVERICKS_USE_CCACHE: ${{ needs.linux-compiler-probe.outputs.publish == 'true' && '0' || '1' }}   # build-toolchain.sh launches its compilers through ccache
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
@@ -1036,6 +966,7 @@ jobs:
           echo "hash=$h" >> "$GITHUB_OUTPUT"
           [ "$h" = "$PROBE_HASH" ] || { echo "::error::the compiler's inputs hash to $h here but to $PROBE_HASH in linux-compiler-probe (shipyard moved between jobs?); re-run all jobs"; exit 1; }
       - name: Restore ccache (swift)
+        if: env.MAVERICKS_USE_CCACHE == '1'
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/ccache
@@ -1060,32 +991,36 @@ jobs:
         id: swift
         run: ./build-toolchain.sh --host linux
       - name: ccache statistics
-        if: ${{ !cancelled() && steps.swift.outcome != 'skipped' }}
+        if: ${{ !cancelled() && steps.swift.outcome != 'skipped' && env.MAVERICKS_USE_CCACHE == '1' }}
         run: ccache -s
       - name: Save ccache (swift), even when the build failed
-        if: ${{ !cancelled() && steps.swift.outcome != 'skipped' }}
+        if: ${{ !cancelled() && steps.swift.outcome != 'skipped' && env.MAVERICKS_USE_CCACHE == '1' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/ccache
           key: ccache-${{ runner.os }}-linux-compiler-swift-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Archive the compiler and ELF helpers
+        run: ./scripts/linux-compiler-handoff.sh "$RUNNER_TEMP/swift-linux-compiler.tar.zst" "$SWIFT_BUILD"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: swift-linux-compiler
+          path: ${{ runner.temp }}/swift-linux-compiler.tar.zst
+          if-no-files-found: error
+          retention-days: 2
+          compression-level: 0
       - name: Cache the compiler
+        if: env.MAVERICKS_USE_CCACHE == '1'
         uses: actions/cache/save@v6
         with:
-          path: |
-            ${{ runner.temp }}/mm-build/swift/work/toolchain-linux
-            ${{ runner.temp }}/mm-build/swift/work/llvm-build/bin/lld
-            ${{ runner.temp }}/mm-build/swift/work/llvm-build/bin/ld64.lld
-            ${{ runner.temp }}/mm-build/swift/out/llvm
+          path: ${{ runner.temp }}/swift-linux-compiler.tar.zst
           key: swift-linux-compiler-${{ runner.os }}-x86_64-${{ needs.linux-compiler-probe.outputs.hash }}
 
-  # The same commit's runtime, built on Linux with the cached Linux-hosted compiler, at this run's version: build.sh,
-  # the coroutine reproducer (required), the pkg with its updater, and the self-test bundle, uploaded as swift-linux.
-  # equivalence compares its pkg with build-cross's, and vm-test-prebuilt gates its bundle on 10.9. Nothing it builds
-  # ships.
+  # Build the one stdlib both Darwin packages carry, the shipped runtime and the prebuilt self-test bundle.
+  # Publishing runs take the bootstrap from the current run, and feedback runs may restore it by input hash.
   linux-runtime:
     needs: [version, linux-compiler-probe, linux-compiler-swift]
     if: ${{ !cancelled() && needs.version.result == 'success' && needs.linux-compiler-probe.result == 'success' && (needs.linux-compiler-probe.outputs.hit == 'true' || needs.linux-compiler-swift.result == 'success') }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions: { contents: read }
     timeout-minutes: 180
     steps:
@@ -1133,16 +1068,23 @@ jobs:
           h="$(sh scripts/compiler-cache-inputs.sh --hash $COMPILER_BUILD)"
           echo "hash=$h" >> "$GITHUB_OUTPUT"
           [ "$h" = "$PROBE_HASH" ] || echo "::error::the compiler's inputs hash to $h here but to $PROBE_HASH in linux-compiler-probe (shipyard moved between jobs?); the restore below looks up $h"
-      - name: Restore the compiler
+      - name: Restore the cached compiler
+        if: needs.linux-compiler-probe.outputs.hit == 'true'
         uses: actions/cache/restore@v6
         with:
-          path: |
-            ${{ runner.temp }}/mm-build/swift/work/toolchain-linux
-            ${{ runner.temp }}/mm-build/swift/work/llvm-build/bin/lld
-            ${{ runner.temp }}/mm-build/swift/work/llvm-build/bin/ld64.lld
-            ${{ runner.temp }}/mm-build/swift/out/llvm
+          path: ${{ runner.temp }}/swift-linux-compiler.tar.zst
           key: swift-linux-compiler-${{ runner.os }}-x86_64-${{ steps.inputs.outputs.hash }}
           fail-on-cache-miss: true
+      - uses: actions/download-artifact@v8
+        if: needs.linux-compiler-probe.outputs.hit != 'true'
+        with:
+          name: swift-linux-compiler
+          path: ${{ runner.temp }}
+      - name: Unpack the compiler and ELF helpers
+        run: |
+          mkdir -p "$SWIFT_BUILD"
+          tar --zstd -xf "$RUNNER_TEMP/swift-linux-compiler.tar.zst" -C "$SWIFT_BUILD"
+          rm "$RUNNER_TEMP/swift-linux-compiler.tar.zst"
       - name: The version the pkg carries (the run's)
         env:
           VERSION_IN: ${{ needs.version.outputs.version }}
@@ -1155,7 +1097,7 @@ jobs:
         run: |
           echo "SWIFT_HOST_TOOLCHAIN=$SWIFT_BUILD/work/toolchain-linux" >> "$GITHUB_ENV"
           "$SWIFT_BUILD/work/toolchain-linux/bin/swift-frontend" -version
-      # The prefix declares no release, so the run's version is declared for it, as build-cross declares its own.
+      # The prefix declares no release, so give it the version resolved for this run.
       - name: Build the stdlib and the runtime with the Linux-hosted compiler
         run: |
           SWIFT_HOST_TOOLCHAIN_VERSION="$(cat VERSION)" ./build.sh
@@ -1173,7 +1115,9 @@ jobs:
       - name: Build swift-runtime-updater.app (Cocoa/Sparkle, by clang22; must NOT link Swift)
         run: sh scripts/build-runtime-updater.sh
       - name: Package runtime .pkg (10.9.5 floor; stages the manifest, updater + LaunchAgent)
-        run: REQUIRE_UPDATER=1 ./package.sh
+        run: |
+          REQUIRE_UPDATER=1 ./package.sh
+          sh "$SHIPYARD_SCRIPTS/assert_pkg_installs_in_place.sh" "$SWIFT_BUILD"/dist/swift-runtime-[0-9]*.pkg
       - name: Build the self-test bundle with the Linux-hosted compiler
         run: |
           SELFTEST_SUPPORT="$SWIFT_BUILD/payload/selftest-support" ./make-selftest.sh
@@ -1188,15 +1132,36 @@ jobs:
             ${{ env.SWIFT_BUILD }}/dist/swift-runtime-selftest.tar.gz
           if-no-files-found: error
 
+      - name: Stage the runtime and test support for the release
+        run: cp -R "$SWIFT_BUILD/payload/selftest-support" "$SWIFT_BUILD/dist/selftest-support"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: swift-runtime-release
+          path: |
+            ${{ env.SWIFT_BUILD }}/dist/swift-runtime-[0-9]*.pkg
+            ${{ env.SWIFT_BUILD }}/dist/selftest-support
+          if-no-files-found: error
+      - name: Archive the common inputs for both Darwin toolchains
+        run: |
+          tar --zstd -cf "$RUNNER_TEMP/swift-linux-darwin-inputs.tar.zst" -C "$SWIFT_BUILD" \
+            work/llvm-build work/llvm-project work/swift-linux/bin work/builtins-x86/lib/darwin/libclang_rt.osx.a \
+            work/toolchain-linux/lib/clang work/stdlib-build/lib/swift work/overlays/src/apinotes
+      - uses: actions/upload-artifact@v7
+        with:
+          name: swift-linux-darwin-inputs
+          path: ${{ runner.temp }}/swift-linux-darwin-inputs.tar.zst
+          if-no-files-found: error
+          retention-days: 2
+          compression-level: 0
+
   # The Linux-built bundle's gate on Mac OS X 10.9: linux-runtime's swift-linux (its runtime pkg and the self-test
   # bundle built beside it) installed in the guest, the runtime's updater launched once, so dyld shows any symbol 10.9
   # lacks, and the bundle's --loads (every libswift* from this runtime) and then its gate. No compile in the guest, no
-  # toolchain, no smoke, no previous release. publish does not wait for it while build-cross's runtime is the one
-  # that ships; it becomes required, in publish's needs, when Linux becomes the release path.
+  # toolchain, no smoke, no previous release. Publish waits for this and the installed upgrade gate.
   vm-test-prebuilt:
     needs: [version, linux-runtime]
     # platform: GitHub skips a job with no if when any job before it was skipped, and the compiler jobs are skipped whenever the probe hits.
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && needs.version.result == 'success' && needs.linux-runtime.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 355
     permissions:
@@ -1266,57 +1231,3 @@ jobs:
           name: mavericks-vm-logs-prebuilt
           path: ${{ steps.vm.outputs.logs-dir }}
           if-no-files-found: warn
-
-  # The same commit's runtime pkg, built on Linux (linux-runtime) and on a Mac (build-cross): shipyard's
-  # build-equivalence.sh, with this repo's INGREDIENTS.md entries, on Linux (it is host-agnostic, and reads Mach-O
-  # with clang22's llvm-nm, llvm-otool and llvm-lipo). Warnings only, for now: a difference, or no Linux pkg at all,
-  # never stops a release, and publish does not wait for this job. When it becomes blocking
-  # (build-equivalence.sh in place of scripts/equivalence-warnings.sh), publish gains it in its needs.
-  equivalence:
-    needs: [version, build-cross, linux-compiler-probe, linux-runtime]
-    if: ${{ !cancelled() && needs.build-cross.result == 'success' }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-      - name: The clang22 release components/clang22/version pins
-        id: pins
-        run: |
-          clang22="$(cat components/clang22/version)"
-          echo "clang22=$clang22" >> "$GITHUB_OUTPUT"
-      # One shipyard for the whole run: linux-compiler-probe's. install@v1 would give a later stage whatever shipyard
-      # published since, and the cold chain spans hours.
-      - name: Check out shipyard at linux-compiler-probe's version
-        uses: actions/checkout@v7
-        with:
-          repository: Mavergreen/shipyard
-          ref: v${{ needs.linux-compiler-probe.outputs.shipyard }}
-          path: .shipyard
-          persist-credentials: false
-      - name: Install mavericks-shipyard and clang22 (linux-compiler-probe's version)
-        uses: ./.shipyard/.github/actions/install
-        with:
-          products: clang22@${{ steps.pins.outputs.clang22 }}
-      # platform: an action from a checkout has no ref to name its version by, so the probe's is said here.
-      - name: Say which shipyard this is
-        env:
-          PINNED: ${{ needs.linux-compiler-probe.outputs.shipyard }}
-        run: echo "SHIPYARD_VERSION=$PINNED" >> "$GITHUB_ENV"
-      - uses: actions/download-artifact@v8
-        with: { name: swift-cross, path: dist }
-      - name: Download the Linux runtime pkg
-        if: needs.linux-runtime.result == 'success'
-        uses: actions/download-artifact@v8
-        with: { name: swift-linux, path: linux-dist }
-      - name: The Linux runtime pkg against build-cross's (warnings only)
-        env:
-          LINUX_RESULT: ${{ needs.linux-runtime.result }}
-        run: |
-          if [ "$LINUX_RESULT" != success ]; then
-            echo "::warning::the Linux runtime job's result is '$LINUX_RESULT', so there is no Linux runtime pkg to compare"
-          else
-            CL="$(./fetch-clang22.sh)"
-            export LIPO="$CL/bin/llvm-lipo" OTOOL="$CL/bin/llvm-otool" NM="$CL/bin/llvm-nm" STRINGS="$CL/bin/llvm-strings"
-            sh scripts/equivalence-warnings.sh "$(ls dist/swift-runtime-[0-9]*.pkg)" "$(ls linux-dist/swift-runtime-[0-9]*.pkg)"
-          fi

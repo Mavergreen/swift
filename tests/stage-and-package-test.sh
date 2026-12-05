@@ -197,10 +197,12 @@ mkdir -p "$A/Contents/MacOS"
 printf '#!/bin/sh\n' > "$A/Contents/MacOS/swift-runtime-updater"; chmod +x "$A/Contents/MacOS/swift-runtime-updater"
 /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string dev.mavergreen.swift-runtime.updater" \
   -c "Add :SUFeedURL string $FEED" "$A/Contents/Info.plist" >/dev/null
+chmod 600 "$A/Contents/Info.plist"
 OUT="$T/out" DIST="$T/dist-upd" UPD_APP="$A" sh ./package.sh > "$T/pkg-upd.log" 2>&1 \
   || { cat "$T/pkg-upd.log" >&2; fail "package.sh failed with an updater"; }
 pkg_upd="$(ls "$T/dist-upd"/swift-runtime-*.pkg)"
 expand_pkg "$pkg_upd" "$T/x-upd"
+[ -n "$(find "$T/x-upd/root/$U/Contents/Info.plist" -perm -044 -print)" ] || fail "packaged updater Info.plist is private"
 payload="$(payload_of)"
 want_upd="$(printf '%s\n' "$want_payload" ./Library "./Library/Application Support" \
   "./Library/Application Support/Mavergreen" "./$U" "./$U/Contents" "./$U/Contents/Info.plist" \

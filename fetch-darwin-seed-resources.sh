@@ -1,5 +1,5 @@
 #!/bin/bash
-# platform: Linux -- extracts the Darwin Swift and Clang resources from the upstream installer
+# platform: host-agnostic -- the Linux build calls this with bsdtar to extract Darwin resources
 # with bsdtar. The installer digest comes from a macOS signature-verified copy.
 # usage: bash fetch-darwin-seed-resources.sh    prints the extracted toolchain's usr directory
 set -euo pipefail

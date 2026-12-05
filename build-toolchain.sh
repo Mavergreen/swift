@@ -594,7 +594,7 @@ ninja -C "$S" -j "$JOBS" swift-frontend
 # platform: OS X 10.9 has no dyld_info (nor, without the Command Line Tools, an xcrun to find one); there
 #           lib.sh's readers fall back to OTOOL, clang22's llvm-otool.
 DI=""
-# platform: guarded macOS-only call
+# platform: guarded macOS-only call -- only modern Darwin can run xcrun and dyld_info.
 if [ "$BUILDER:$MODE" = Darwin:modern ]; then DI="$(xcrun -f dyld_info 2>/dev/null || :)"; fi
 case "$HOST" in
 x86_64)

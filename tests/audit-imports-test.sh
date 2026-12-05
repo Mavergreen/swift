@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: macOS or Linux -- builds arm64 Mach-O fixtures for the selected import reader
+# platform: host-agnostic -- builds arm64 Mach-O fixtures for the selected import reader
 # usage: sh tests/audit-imports-test.sh
 #   scripts/audit-imports.py, build-toolchain.sh --host arm64's macOS 11 check, must pass a binary whose
 #   every hard Swift import a fixture SDK's .tbd exports for the binary's own arch, allow a weak import
@@ -20,6 +20,7 @@ if [ -n "${SWIFT_AUDIT_LLVM_BIN:-}" ]; then
       -isysroot "$SWIFT_AUDIT_SDK" -fuse-ld=lld "--ld-path=$SWIFT_AUDIT_LLVM_BIN/ld64.lld" "$@"
   }
 else
+  # platform: guarded macOS-only call -- Linux sets SWIFT_AUDIT_LLVM_BIN and takes the branch above.
   xcrun -f dyld_info >/dev/null 2>&1 || { echo "no dyld_info -- skipping"; exit 77; }
   target_cc() { cc -arch arm64 "$@"; }
 fi
