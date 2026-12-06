@@ -140,7 +140,7 @@ jobs:
   darwin-llvm:
     needs: [version, linux-compiler-probe, linux-runtime]
     if: ${{ !cancelled() && needs.linux-runtime.result == 'success' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions: { contents: read }
     timeout-minutes: 355
     strategy:
@@ -204,7 +204,7 @@ jobs:
   build-cross:
     needs: [version, version-check, linux-compiler-probe, darwin-llvm]
     if: ${{ !cancelled() && needs.darwin-llvm.result == 'success' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions: { contents: read }
     timeout-minutes: 355
     env:
@@ -371,7 +371,7 @@ jobs:
   build:
     needs: [version, linux-compiler-probe, darwin-llvm, build-cross, on-apple-silicon]
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions: { contents: read }
     timeout-minutes: 355
     env:
@@ -720,7 +720,7 @@ jobs:
   # Only feedback runs look up this archive. Publishing always takes this run's bootstrap.
   linux-compiler-probe:
     needs: [version, version-check]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions: { contents: read }
     outputs:
       hit: ${{ steps.probe.outputs.cache-hit }}
@@ -758,7 +758,7 @@ jobs:
   linux-compiler-tools:
     needs: [linux-compiler-probe]
     if: needs.linux-compiler-probe.outputs.hit != 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions: { contents: read }
     timeout-minutes: 355
     env:
@@ -830,7 +830,7 @@ jobs:
   linux-compiler-llvm:
     needs: [linux-compiler-probe, linux-compiler-tools]
     if: needs.linux-compiler-probe.outputs.hit != 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions: { contents: read }
     timeout-minutes: 355
     env:
@@ -917,7 +917,7 @@ jobs:
   linux-compiler-swift:
     needs: [linux-compiler-probe, linux-compiler-llvm]
     if: needs.linux-compiler-probe.outputs.hit != 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions: { contents: read }
     timeout-minutes: 355
     env:
@@ -1020,7 +1020,7 @@ jobs:
   linux-runtime:
     needs: [version, linux-compiler-probe, linux-compiler-swift]
     if: ${{ !cancelled() && needs.version.result == 'success' && needs.linux-compiler-probe.result == 'success' && (needs.linux-compiler-probe.outputs.hit == 'true' || needs.linux-compiler-swift.result == 'success') }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions: { contents: read }
     timeout-minutes: 180
     steps:
