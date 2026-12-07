@@ -91,11 +91,11 @@ jobs:
           mode="$(sh "$SHIPYARD_SCRIPTS/release-mode.sh")"
           VER="$(sh "$SHIPYARD_SCRIPTS/release-version.sh" --product swift-runtime --mode "$mode")"
           if [ "$mode" = local ]; then
-            PUBLISH=true
+            PUBLISH=yes
           elif [ -z "$(git tag --list "$VER")" ] && [ "${GITHUB_REF}" = "refs/heads/main" ]; then
-            PUBLISH=true            # new upstream, first release
+            PUBLISH=yes             # new upstream, first release
           else
-            PUBLISH=false
+            PUBLISH=no
           fi
           [ -n "$VER" ] || { echo "::error::no version derived"; exit 1; }
           echo "version=$VER" >> "$GITHUB_OUTPUT"
@@ -132,7 +132,7 @@ jobs:
           t="$(sh "$SHIPYARD_SCRIPTS/release-version.sh" --product swift-runtime --mode "$mode")"
           [ "$t" = "$WANT" ] || { echo "::error::release-version.sh derives $t here, but the version job derived $WANT"; exit 1; }
           sh "$SHIPYARD_SCRIPTS/check-release-version.sh" --product swift-runtime --version "$t" --sha "$GITHUB_SHA" \
-            --mode "$mode" --publishing ${{ needs.version.outputs.publish == 'true' && 'yes' || 'no' }}
+            --mode "$mode" --publishing ${{ needs.version.outputs.publish }}
           echo "tag=$t" >> "$GITHUB_OUTPUT"
 
   # Each target LLVM build runs on Linux and hands its configured tree to the corresponding frontend job.
@@ -150,7 +150,7 @@ jobs:
           - { host: arm64, llvm: llvm-arm64 }
           - { host: x86_64, llvm: llvm-x86 }
     env:
-      MAVERICKS_USE_CCACHE: ${{ needs.version.outputs.publish == 'true' && '0' || '1' }}
+      MAVERICKS_USE_CCACHE: ${{ needs.version.outputs.publish == 'yes' && '0' || '1' }}
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
@@ -208,7 +208,7 @@ jobs:
     permissions: { contents: read }
     timeout-minutes: 355
     env:
-      MAVERICKS_USE_CCACHE: ${{ needs.version.outputs.publish == 'true' && '0' || '1' }}
+      MAVERICKS_USE_CCACHE: ${{ needs.version.outputs.publish == 'yes' && '0' || '1' }}
     outputs:
       digest: ${{ steps.digest.outputs.digest }}
     steps:
@@ -324,7 +324,7 @@ jobs:
 
   on-apple-silicon:
     needs: [version, version-check, build-cross]
-    if: ${{ !cancelled() && needs.build-cross.result == 'success' }}
+    if: ${{ !cancelled() && needs.build-cross.result == 'success' && needs.version.outputs.publish == 'yes' }}
     runs-on: macos-26
     permissions: { contents: read }
     timeout-minutes: 30
@@ -353,14 +353,14 @@ jobs:
           exit "$rc"
       # The upstream installer remains verbatim and Apple signature-verified.
       - name: Fetch and verify the first-release swift.org mirror
-        if: needs.version.outputs.publish == 'true' && endsWith(needs.version.outputs.version, '-mavericks.1')
+        if: needs.version.outputs.publish == 'yes' && endsWith(needs.version.outputs.version, '-mavericks.1')
         run: |
           export MAVERICKS_BUILD_ROOT="$RUNNER_TEMP/mm-build"
           ./mirror-toolchain.sh
           . ./pins.env
           printf '%s  %s\n' "$DARWIN_SEED_PKG_SHA256" "$MAVERICKS_BUILD_ROOT/swift/cache/$TOOLCHAIN_ASSET" | shasum -a 256 -c -
       - uses: actions/upload-artifact@v7
-        if: needs.version.outputs.publish == 'true' && endsWith(needs.version.outputs.version, '-mavericks.1')
+        if: needs.version.outputs.publish == 'yes' && endsWith(needs.version.outputs.version, '-mavericks.1')
         with:
           name: swift-upstream-mirror
           path: ${{ runner.temp }}/mm-build/swift/cache/upstream-swift-*.pkg
@@ -369,18 +369,18 @@ jobs:
 
   # GitHub counts a skipped required check as passed. Build runs on failed needs and rejects them.
   build:
-    needs: [version, linux-compiler-probe, darwin-llvm, build-cross, on-apple-silicon]
+    needs: [version, linux-compiler-probe, darwin-llvm, build-cross]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     permissions: { contents: read }
     timeout-minutes: 355
     env:
-      MAVERICKS_USE_CCACHE: ${{ needs.version.outputs.publish == 'true' && '0' || '1' }}
+      MAVERICKS_USE_CCACHE: ${{ needs.version.outputs.publish == 'yes' && '0' || '1' }}
     outputs:
       digest: ${{ steps.digest.outputs.digest }}
     steps:
-      - name: Fail unless both Linux builds and Apple-silicon acceptance can proceed
-        if: ${{ needs.version.result != 'success' || needs.linux-compiler-probe.result != 'success' || needs.darwin-llvm.result != 'success' || needs.build-cross.result != 'success' || needs.on-apple-silicon.result != 'success' }}
+      - name: Fail unless both Linux builds can proceed
+        if: ${{ needs.version.result != 'success' || needs.linux-compiler-probe.result != 'success' || needs.darwin-llvm.result != 'success' || needs.build-cross.result != 'success' }}
         run: |
           echo "::error::a prerequisite for the required Swift build failed"
           exit 1
@@ -524,7 +524,7 @@ jobs:
         with: { name: swift-cross, path: dist }
 
       - uses: actions/download-artifact@v8
-        if: needs.version.outputs.publish == 'true' && endsWith(needs.version.outputs.version, '-mavericks.1')
+        if: needs.version.outputs.publish == 'yes' && endsWith(needs.version.outputs.version, '-mavericks.1')
         with: { name: swift-upstream-mirror, path: dist }
 
       # One generator call writes the one file the appcasts below and the Release body all read --
@@ -542,7 +542,7 @@ jobs:
             --product Swift --short swift-runtime --min-os 10.9.5 --out dist/RELEASE_NOTES.md
 
       - name: Sign the three .pkgs + generate their Sparkle appcasts
-        if: needs.version.outputs.publish == 'true'
+        if: needs.version.outputs.publish == 'yes'
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
           GH_TOKEN: ${{ github.token }}   # sign_and_appcast.sh fetches ed25519-sign via `gh` -> needs auth (else 403 rate-limit)
@@ -574,7 +574,7 @@ jobs:
       # family's schemes? Gated on publish, since only a publishing run signs and so has the feeds this
       # asks about.
       - name: Artifact conformance
-        if: needs.version.outputs.publish == 'true'
+        if: needs.version.outputs.publish == 'yes'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -608,7 +608,7 @@ jobs:
   # release; it cannot run the scan itself (reading job logs needs actions: read).
   scan:
     needs: [collect]
-    if: always() && (needs.collect.outputs.publish == 'true')   # a collect that fails after signing left logs too; scan them
+    if: always() && (needs.collect.outputs.publish == 'yes')   # a collect that fails after signing left logs too; scan them
     permissions:
       actions: read     # this run's job logs
       contents: read
@@ -619,8 +619,8 @@ jobs:
       SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
 
   publish:
-    needs: [collect, scan, vm-test, vm-test-prebuilt]
-    if: ${{ !cancelled() && needs.collect.result == 'success' && needs.scan.result == 'success' && needs.vm-test.result == 'success' && needs.vm-test-prebuilt.result == 'success' && needs.collect.outputs.publish == 'true' }}
+    needs: [collect, scan, vm-test, vm-test-prebuilt, on-apple-silicon]
+    if: ${{ !cancelled() && needs.collect.result == 'success' && needs.on-apple-silicon.result == 'success' && needs.scan.result == 'success' && needs.vm-test.result == 'success' && needs.vm-test-prebuilt.result == 'success' && needs.collect.outputs.publish == 'yes' }}
     permissions:
       contents: write
     uses: Mavergreen/shipyard/.github/workflows/publish-release.yml@v1
@@ -746,7 +746,7 @@ jobs:
           h="$(sh scripts/compiler-cache-inputs.sh --hash $COMPILER_BUILD)"
           echo "hash=$h" >> "$GITHUB_OUTPUT"
       - name: Look the compiler up
-        if: needs.version.outputs.publish != 'true'
+        if: needs.version.outputs.publish != 'yes'
         id: probe
         uses: actions/cache/restore@v6
         with:
@@ -762,7 +762,7 @@ jobs:
     permissions: { contents: read }
     timeout-minutes: 355
     env:
-      MAVERICKS_USE_CCACHE: ${{ needs.linux-compiler-probe.outputs.publish == 'true' && '0' || '1' }}   # build-toolchain.sh launches its compilers through ccache
+      MAVERICKS_USE_CCACHE: ${{ needs.linux-compiler-probe.outputs.publish == 'yes' && '0' || '1' }}   # build-toolchain.sh launches its compilers through ccache
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
@@ -834,7 +834,7 @@ jobs:
     permissions: { contents: read }
     timeout-minutes: 355
     env:
-      MAVERICKS_USE_CCACHE: ${{ needs.linux-compiler-probe.outputs.publish == 'true' && '0' || '1' }}   # build-toolchain.sh launches its compilers through ccache
+      MAVERICKS_USE_CCACHE: ${{ needs.linux-compiler-probe.outputs.publish == 'yes' && '0' || '1' }}   # build-toolchain.sh launches its compilers through ccache
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
@@ -921,7 +921,7 @@ jobs:
     permissions: { contents: read }
     timeout-minutes: 355
     env:
-      MAVERICKS_USE_CCACHE: ${{ needs.linux-compiler-probe.outputs.publish == 'true' && '0' || '1' }}   # build-toolchain.sh launches its compilers through ccache
+      MAVERICKS_USE_CCACHE: ${{ needs.linux-compiler-probe.outputs.publish == 'yes' && '0' || '1' }}   # build-toolchain.sh launches its compilers through ccache
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }

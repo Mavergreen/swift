@@ -78,7 +78,7 @@ check() {
   grep -qx '          BUNDLE_MODE: ${{ inputs.bundle_mode }}' "$T/act" && grep -qx '          PUBLISH: ${{ inputs.publish }}' "$T/act" || { echo "the mode check does not read the action's inputs"; return 1; }
   awk '/^      - / { n++ } /case "\$BUNDLE_MODE" in compile\|prebuilt\) ;; \*\) / && /exit 1/ { c = n } /actions\/download-artifact|gh release/ && !d { d = n } END { exit !(c && c < d) }' "$T/act" \
     || { echo "the vm-test action does not refuse a bundle_mode other than compile or prebuilt before it does anything"; return 1; }
-  grep -q '\[ "\$BUNDLE_MODE" = compile \] || \[ "\$PUBLISH" != true \] || ' "$T/act" || { echo "the vm-test action lets a publishing run gate a prebuilt bundle"; return 1; }
+  grep -q '\[ "\$BUNDLE_MODE" = compile \] || \[ "\$PUBLISH" != yes \] || ' "$T/act" || { echo "the vm-test action lets a publishing run gate a prebuilt bundle"; return 1; }
   grep -q 'gh release download "\$prev" -R "\$GITHUB_REPOSITORY" -p "swift-runtime-\$prev.pkg" -p "swift-toolchain-\$prev.pkg" -p SHA256SUMS' "$T/act" \
     || { echo "the vm-test action does not fetch the previous release's pkgs"; return 1; }
   grep -q 'gh release download "\$v" -R Mavergreen/clang-22 -p "libcxx22-\$v.pkg" -p SHA256SUMS' "$T/act" \
@@ -176,7 +176,7 @@ rmutant "a dispatch picks the bundle again" 's/^      local_release:$/      bund
       local_release:/'
 rmutant "build-cross uploads no self-test support" '/^            \${{ env.SWIFT_BUILD }}\/dist\/selftest-support$/d'
 rmutant "publish does not wait for vm-test" '/^  publish:$/,/^  vm-test:$/ s/^\(    needs: .*\), vm-test,/\1,/'
-rmutant "publish does not wait for vm-test-prebuilt" '/^  publish:$/,/^  vm-test:$/ s/^\(    needs: .*\), vm-test-prebuilt]/\1]/'
+rmutant "publish does not wait for vm-test-prebuilt" '/^  publish:$/,/^  vm-test:$/ s/^\(    needs: .*\), vm-test-prebuilt\(.*\)]/\1\2]/'
 rmutant "the build job smokes under Rosetta again" 's|^      - name: Build swift-runtime-updater.app|      - name: Toolchain smoke under Rosetta\
         run: true\
       - name: Build swift-runtime-updater.app|'
@@ -209,7 +209,7 @@ amutant "Longboat goes unverified" 's/grep " longboat-\$lb.pkg\\\$" SHA256SUMS |
 amutant "libcxx22 goes unverified" 's/| sha256sum -c -/| cat/'
 amutant "bundle_mode is optional" '/^  bundle_mode:$/,/^  publish:$/ s/^    required: true$/    required: false/'
 amutant "a mode outside the allow-list goes unrefused" 's/case "\$BUNDLE_MODE" in compile|prebuilt) ;; \*) /case "$BUNDLE_MODE" in *) ;; compile|prebuilt) /'
-amutant "a publishing run may gate a prebuilt bundle" 's/\[ "\$BUNDLE_MODE" = compile \] || \[ "\$PUBLISH" != true \] || /true || /'
+amutant "a publishing run may gate a prebuilt bundle" 's/\[ "\$BUNDLE_MODE" = compile \] || \[ "\$PUBLISH" != yes \] || /true || /'
 # afirst <why> <line> -- the action with the first line that is exactly <line> deleted
 afirst() { awk -v l="$2" '!d && $0 == l { d = 1; next } { print }' "$A" > "$T/m.yml"; cmp -s "$A" "$T/m.yml" && fail "the mutant where $1 changed nothing"
   if check "$R" "$T/m.yml" "$L" > "$T/why"; then fail "the check passed an action where $1"; fi; }

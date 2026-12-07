@@ -28,13 +28,20 @@ linux_cutover() {
 # The checks, on the workflow $1; the first that fails names itself on stdout.
 check() {
   awk '/^  build:$/ { j = 1; next } /^  [a-z-]+:$/ { j = 0 } j' "$1" > "$T/job"
-  grep -qx '    needs: \[version, linux-compiler-probe, darwin-llvm, build-cross, on-apple-silicon\]' "$T/job" || { echo "build omits a required Linux or Apple-silicon prerequisite"; return 1; }
+  awk '$0 == "  on-apple-silicon:" { on = 1; next } /^  [a-z-]+:$/ { on = 0 } on' "$1" > "$T/apple"
+  grep -qx '    needs: \[version, linux-compiler-probe, darwin-llvm, build-cross\]' "$T/job" || { echo "build must need exactly its Linux prerequisites, never a macOS job"; return 1; }
+  grep -qxF "    if: \${{ !cancelled() && needs.build-cross.result == 'success' && needs.version.outputs.publish == 'yes' }}" "$T/apple" \
+    || { echo "Apple-silicon acceptance must run only when the run publishes"; return 1; }
+  awk '/^  publish:$/ { j = 1; next } /^  [a-z-]+:$/ { j = 0 } j' "$1" > "$T/pub"
+  grep -qx '    needs: \[collect, scan, vm-test, vm-test-prebuilt, on-apple-silicon\]' "$T/pub" \
+    && grep -q "needs.on-apple-silicon.result == 'success'" "$T/pub" \
+    || { echo "publish must wait for Apple-silicon acceptance"; return 1; }
   grep -qx '    if: ${{ !cancelled() }}' "$T/job" || { echo "build is skipped when a need fails"; return 1; }
   awk '/^    steps:$/ { s = 1; next } s && /^      - / { print; getline; print; exit }' "$T/job" > "$T/first"
-  grep -qx '      - name: Fail unless both Linux builds and Apple-silicon acceptance can proceed' "$T/first" \
-    && grep -qxF "        if: \${{ needs.version.result != 'success' || needs.linux-compiler-probe.result != 'success' || needs.darwin-llvm.result != 'success' || needs.build-cross.result != 'success' || needs.on-apple-silicon.result != 'success' }}" "$T/first" \
+  grep -qx '      - name: Fail unless both Linux builds can proceed' "$T/first" \
+    && grep -qxF "        if: \${{ needs.version.result != 'success' || needs.linux-compiler-probe.result != 'success' || needs.darwin-llvm.result != 'success' || needs.build-cross.result != 'success' }}" "$T/first" \
     || { echo "build's first step is not the guard"; return 1; }
-  awk '/^      - name: Fail unless both Linux builds and Apple-silicon acceptance can proceed$/ { g = 1; next } g && /^      - / { exit } g' "$T/job" > "$T/guard"
+  awk '/^      - name: Fail unless both Linux builds can proceed$/ { g = 1; next } g && /^      - / { exit } g' "$T/job" > "$T/guard"
   grep -qx '          exit 1' "$T/guard" || { echo "the guard does not fail"; return 1; }
 }
 
@@ -137,17 +144,17 @@ if coro "$T/mutant.yml" > /dev/null; then fail "accepted a coroutine reproducer 
 cold() {
   for cjob in darwin-llvm build-cross build; do
     awk -v job="  $cjob:" '$0 == job { on = 1; next } /^  [a-z-]+:$/ { on = 0 } on' "$1" > "$T/cj"
-    grep -qxF "      MAVERICKS_USE_CCACHE: \${{ needs.version.outputs.publish == 'true' && '0' || '1' }}" "$T/cj" \
+    grep -qxF "      MAVERICKS_USE_CCACHE: \${{ needs.version.outputs.publish == 'yes' && '0' || '1' }}" "$T/cj" \
       || { echo "$cjob does not turn ccache off when publishing"; return 1; }
     awk '/- name:/ { guarded = 0 } /if: .*env.MAVERICKS_USE_CCACHE == \0471\047/ { guarded = 1 }
          /uses: actions\/cache\/(restore|save)@/ { n++; if (!guarded) exit 1 }
          END { if (n != 2) exit 1 }' "$T/cj" || { echo "$cjob has an unguarded or missing ccache operation"; return 1; }
   done
-  grep -A2 '^      - name: Look the compiler up$' "$1" | grep -qxF "        if: needs.version.outputs.publish != 'true'" \
+  grep -A2 '^      - name: Look the compiler up$' "$1" | grep -qxF "        if: needs.version.outputs.publish != 'yes'" \
     || { echo "publishing looks up a cached bootstrap"; return 1; }
   for cjob in linux-compiler-tools linux-compiler-llvm linux-compiler-swift; do
     awk -v job="  $cjob:" '$0 == job { on = 1; next } /^  [a-z-]+:$/ { on = 0 } on' "$1" > "$T/cj"
-    grep -qF "      MAVERICKS_USE_CCACHE: \${{ needs.linux-compiler-probe.outputs.publish == 'true' && '0' || '1' }}" "$T/cj" \
+    grep -qF "      MAVERICKS_USE_CCACHE: \${{ needs.linux-compiler-probe.outputs.publish == 'yes' && '0' || '1' }}" "$T/cj" \
       || { echo "$cjob enables ccache for publishing"; return 1; }
     awk '/- name:/ { guarded = 0 } /if: .*env.MAVERICKS_USE_CCACHE == \0471\047/ { guarded = 1 }
          /uses: actions\/cache\/(restore|save)@/ && !guarded { exit 1 }' "$T/cj" ||
@@ -160,7 +167,7 @@ BT="$REPO/build-toolchain.sh"
 cold "$W" "$BT" > "$T/why" || fail "$(cat "$T/why")"
 sed '/^  darwin-llvm:$/,/^  build-cross:$/ { /if: env.MAVERICKS_USE_CCACHE/d; }' "$W" > "$T/mutant.yml"
 if cold "$T/mutant.yml" "$BT" > /dev/null; then fail "accepted a publishing LLVM build that restores ccache"; fi
-sed "/^        if: needs.version.outputs.publish != 'true'$/d" "$W" > "$T/mutant.yml"
+sed "/^        if: needs.version.outputs.publish != 'yes'$/d" "$W" > "$T/mutant.yml"
 if cold "$T/mutant.yml" "$BT" > /dev/null; then fail "accepted a publishing build that looks up the cached bootstrap"; fi
 
 mutant() {
@@ -170,7 +177,10 @@ mutant() {
 }
 mutant "a build skipped on a failed need" '/^    if: \${{ !cancelled() }}$/d'
 mutant "a guard that only warns" '/a prerequisite for the required Swift build failed/{n;s/exit 1/true/;}'
-mutant "a guard after the checkout" '/^      - name: Fail unless both Linux builds and Apple-silicon acceptance can proceed$/,/^          exit 1$/d'
+mutant "a guard after the checkout" '/^      - name: Fail unless both Linux builds can proceed$/,/^          exit 1$/d'
+mutant "a build that waits for the macOS job" 's/^    needs: \[version, linux-compiler-probe, darwin-llvm, build-cross\]$/    needs: [version, linux-compiler-probe, darwin-llvm, build-cross, on-apple-silicon]/'
+mutant "Apple-silicon acceptance on every run" "s/ \&\& needs.version.outputs.publish == 'yes' }}\$/ }}/"
+mutant "a publish that does not wait for Apple-silicon acceptance" 's/^    needs: \[collect, scan, vm-test, vm-test-prebuilt, on-apple-silicon\]$/    needs: [collect, scan, vm-test, vm-test-prebuilt]/'
 
 # The version: derived once, by shipyard's release-version.sh from INGREDIENTS.md's "## Versioning", and checked
 # by a version-check job on Linux that every macOS job and publish reach through needs:. No pushed tag starts a
@@ -194,7 +204,7 @@ versioning() {
     && grep -qF 't="$(sh "$SHIPYARD_SCRIPTS/release-version.sh" --product swift-runtime --mode "$mode")"' "$T/vc" \
     || { echo "version-check does not derive the version with release-version.sh in release-mode.sh's mode"; return 1; }
   grep -qF 'sh "$SHIPYARD_SCRIPTS/check-release-version.sh" --product swift-runtime --version "$t" --sha "$GITHUB_SHA"' "$T/vc" \
-    && grep -qF "            --mode \"\$mode\" --publishing \${{ needs.version.outputs.publish == 'true' && 'yes' || 'no' }}" "$T/vc" \
+    && grep -qF "            --mode \"\$mode\" --publishing \${{ needs.version.outputs.publish }}" "$T/vc" \
     || { echo "version-check does not run check-release-version.sh in the run's mode with --publishing"; return 1; }
   awk '
     /^jobs:$/ { j = 1; next }
@@ -244,7 +254,7 @@ ver_mutant "a publish with no product" '/^      product: swift-runtime$/d'
 ver_mutant "a publish of another product" 's/^      product: swift-runtime$/      product: swift-toolchain/'
 ver_mutant "a publish not told the mode" '/^      release-mode: \${{ needs.collect.outputs.mode }}$/d'
 ver_mutant "a check of the version in the default mode" 's/^            --mode "\$mode" --publishing /            --publishing /'
-ver_mutant "a check that ignores whether the run publishes" "s/ --publishing \${{ needs.version.outputs.publish == 'true' \&\& 'yes' || 'no' }}\$/ --publishing no/"
+ver_mutant "a check that ignores whether the run publishes" "s/ --publishing \${{ needs.version.outputs.publish }}\$/ --publishing no/"
 ver_mutant "a dispatch that is never local" '/^  version:$/,/^  version-check:$/ { /^          LOCAL_RELEASE: /d; }'
 ver_mutant "a version from version.sh" 's|VER="$(sh "$SHIPYARD_SCRIPTS/release-version.sh" --product swift-runtime --mode "$mode")"|VER="$(sh "$SHIPYARD_SCRIPTS/version.sh" "$mode" \| sed -n "s/^FULL=//p")"|'
 # The runtime and its test support must reach collect and the installed guest alongside two
@@ -271,7 +281,7 @@ linux() {
     grep -q 'check-artifact-conformance.sh' "$T/cj" && grep -q 'assert_appcast_upgradeable.sh' "$T/cj" ||
     { echo "collect lost native execution, package equivalence, or release conformance"; return 1; }
   awk '/^  publish:$/ { j = 1; next } /^  [a-z-]+:$/ { j = 0 } j' "$1" > "$T/pj"
-  grep -qx '    needs: \[collect, scan, vm-test, vm-test-prebuilt\]' "$T/pj" &&
+  grep -qx '    needs: \[collect, scan, vm-test, vm-test-prebuilt, on-apple-silicon\]' "$T/pj" &&
     grep -qF "needs.vm-test.result == 'success' && needs.vm-test-prebuilt.result == 'success'" "$T/pj" ||
     { echo "publish can pass without the installed and prebuilt guest gates"; return 1; }
 }
@@ -281,7 +291,7 @@ lin_mutant() {
   cmp -s "$W" "$T/mutant.yml" && fail "the mutant where $1 changed nothing"
   if linux "$T/mutant.yml" > "$T/why"; then fail "accepted $1"; fi
 }
-lin_mutant "a release without the Linux prebuilt guest gate" 's/\[collect, scan, vm-test, vm-test-prebuilt\]/[collect, scan, vm-test]/'
+lin_mutant "a release without the Linux prebuilt guest gate" 's/\[collect, scan, vm-test, vm-test-prebuilt, on-apple-silicon\]/[collect, scan, vm-test, on-apple-silicon]/'
 lin_mutant "an install gate that accepts a prebuilt bundle" 's/bundle_mode: compile/bundle_mode: prebuilt/'
 lin_mutant "collect with no byte comparison" '/toolchain_digests_agree/d'
 lin_mutant "collect with no Sparkle upgrade test" '/assert_appcast_upgradeable.sh/d'
