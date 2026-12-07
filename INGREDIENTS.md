@@ -577,6 +577,10 @@ trade accepted: shipping promptly and fixing real-hardware breakage forward in `
 CI green is still not acceptance: real-10.9 validation (`run-selftest.sh --gate`) is the bar for
 believing a release is good; it is not the bar for publishing one.
 
+## Trust
+
+- trust: none: toolchain and runtime ship no TLS code
+
 ## Conformance deviations
 
 `check-artifact-conformance.sh` holds a release's artifacts to the family's schemes, and the compat
