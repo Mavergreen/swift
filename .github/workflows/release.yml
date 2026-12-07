@@ -141,7 +141,7 @@ jobs:
     needs: [version, linux-compiler-probe, linux-runtime]
     if: ${{ !cancelled() && needs.linux-runtime.result == 'success' }}
     runs-on: ubuntu-26.04
-    permissions: { contents: read }
+    permissions: { contents: read, actions: write }   # actions: main replaces its ccache
     timeout-minutes: 355
     strategy:
       fail-fast: false
@@ -172,19 +172,29 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/ccache
-          key: ccache-darwin-llvm-${{ matrix.host }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ccache-darwin-llvm-${{ matrix.host }}
           restore-keys: ccache-darwin-llvm-${{ matrix.host }}-
       - name: Build LLVM, clang, lld and dsymutil for the Darwin target
         id: toolchain
         env:
           DARWIN_HOST: ${{ matrix.host }}
         run: ./build-toolchain.sh --host "$DARWIN_HOST" --stop-after llvm
-      - name: Save LLVM ccache
+      - name: ccache statistics
         if: ${{ !cancelled() && steps.toolchain.outcome != 'skipped' && env.MAVERICKS_USE_CCACHE == '1' }}
+        run: ccache -s
+      # platform: GitHub keeps 10 GB of caches per repo, evicting the least recently used, and a cache key
+      #           is never overwritten: so main alone saves, replacing its one key per leg, and only after its build
+#           succeeded; branches only restore
+      - name: Drop main's previous LLVM ccache
+        if: ${{ steps.toolchain.outcome == 'success' && env.MAVERICKS_USE_CCACHE == '1' && github.ref == 'refs/heads/main' }}
+        env: { GH_TOKEN: '${{ github.token }}', KEY: 'ccache-darwin-llvm-${{ matrix.host }}' }
+        run: gh cache delete "$KEY" -R "$GITHUB_REPOSITORY" || echo "no $KEY to drop"
+      - name: Save LLVM ccache
+        if: ${{ steps.toolchain.outcome == 'success' && env.MAVERICKS_USE_CCACHE == '1' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/ccache
-          key: ccache-darwin-llvm-${{ matrix.host }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ccache-darwin-llvm-${{ matrix.host }}
       - name: Archive the target LLVM work
         env:
           DARWIN_HOST: ${{ matrix.host }}
@@ -205,7 +215,7 @@ jobs:
     needs: [version, version-check, linux-compiler-probe, darwin-llvm]
     if: ${{ !cancelled() && needs.darwin-llvm.result == 'success' }}
     runs-on: ubuntu-26.04
-    permissions: { contents: read }
+    permissions: { contents: read, actions: write }   # actions: main replaces its ccache
     timeout-minutes: 355
     env:
       MAVERICKS_USE_CCACHE: ${{ needs.version.outputs.publish == 'yes' && '0' || '1' }}
@@ -240,17 +250,27 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/ccache
-          key: ccache-darwin-swift-arm64-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ccache-darwin-swift-arm64
           restore-keys: ccache-darwin-swift-arm64-
       - name: Build the Darwin Swift frontend
         id: toolchain
         run: ./build-toolchain.sh --host arm64
-      - name: Save frontend ccache
+      - name: ccache statistics
         if: ${{ !cancelled() && steps.toolchain.outcome != 'skipped' && env.MAVERICKS_USE_CCACHE == '1' }}
+        run: ccache -s
+      # platform: GitHub keeps 10 GB of caches per repo, evicting the least recently used, and a cache key
+      #           is never overwritten: so main alone saves, replacing its one key per leg, and only after its build
+#           succeeded; branches only restore
+      - name: Drop main's previous frontend ccache
+        if: ${{ steps.toolchain.outcome == 'success' && env.MAVERICKS_USE_CCACHE == '1' && github.ref == 'refs/heads/main' }}
+        env: { GH_TOKEN: '${{ github.token }}', KEY: 'ccache-darwin-swift-arm64' }
+        run: gh cache delete "$KEY" -R "$GITHUB_REPOSITORY" || echo "no $KEY to drop"
+      - name: Save frontend ccache
+        if: ${{ steps.toolchain.outcome == 'success' && env.MAVERICKS_USE_CCACHE == '1' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/ccache
-          key: ccache-darwin-swift-arm64-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ccache-darwin-swift-arm64
       - name: Stage the cross toolchain payload
         run: umask 022 && STAGE_HOST=arm64 sh scripts/stage-toolchain.sh "$SWIFT_BUILD/payload/toolchain-cross"
 
@@ -372,7 +392,7 @@ jobs:
     needs: [version, linux-compiler-probe, darwin-llvm, build-cross]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
-    permissions: { contents: read }
+    permissions: { contents: read, actions: write }   # actions: main replaces its ccache
     timeout-minutes: 355
     env:
       MAVERICKS_USE_CCACHE: ${{ needs.version.outputs.publish == 'yes' && '0' || '1' }}
@@ -412,17 +432,27 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/ccache
-          key: ccache-darwin-swift-x86_64-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ccache-darwin-swift-x86_64
           restore-keys: ccache-darwin-swift-x86_64-
       - name: Build the Darwin Swift frontend
         id: toolchain
         run: ./build-toolchain.sh --host x86_64
-      - name: Save frontend ccache
+      - name: ccache statistics
         if: ${{ !cancelled() && steps.toolchain.outcome != 'skipped' && env.MAVERICKS_USE_CCACHE == '1' }}
+        run: ccache -s
+      # platform: GitHub keeps 10 GB of caches per repo, evicting the least recently used, and a cache key
+      #           is never overwritten: so main alone saves, replacing its one key per leg, and only after its build
+#           succeeded; branches only restore
+      - name: Drop main's previous frontend ccache
+        if: ${{ steps.toolchain.outcome == 'success' && env.MAVERICKS_USE_CCACHE == '1' && github.ref == 'refs/heads/main' }}
+        env: { GH_TOKEN: '${{ github.token }}', KEY: 'ccache-darwin-swift-x86_64' }
+        run: gh cache delete "$KEY" -R "$GITHUB_REPOSITORY" || echo "no $KEY to drop"
+      - name: Save frontend ccache
+        if: ${{ steps.toolchain.outcome == 'success' && env.MAVERICKS_USE_CCACHE == '1' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/ccache
-          key: ccache-darwin-swift-x86_64-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ccache-darwin-swift-x86_64
       - name: Stage the Mavericks toolchain with the same-run stdlib and builtins
         run: umask 022 && STAGE_HOST=x86_64 sh scripts/stage-toolchain.sh "$SWIFT_BUILD/payload/toolchain"
 
@@ -831,7 +861,7 @@ jobs:
     needs: [linux-compiler-probe, linux-compiler-tools]
     if: needs.linux-compiler-probe.outputs.hit != 'true'
     runs-on: ubuntu-26.04
-    permissions: { contents: read }
+    permissions: { contents: read, actions: write }   # actions: main replaces its ccache
     timeout-minutes: 355
     env:
       MAVERICKS_USE_CCACHE: ${{ needs.linux-compiler-probe.outputs.publish == 'yes' && '0' || '1' }}   # build-toolchain.sh launches its compilers through ccache
@@ -878,13 +908,14 @@ jobs:
           echo "MAVERICKS_BUILD_ROOT=$RUNNER_TEMP/mm-build" >> "$GITHUB_ENV"
           echo "SWIFT_BUILD=$RUNNER_TEMP/mm-build/swift" >> "$GITHUB_ENV"
           echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_MAXSIZE=1300M" >> "$GITHUB_ENV"   # platform: six legs at 1.3 GB keep the repo under GitHub's 10 GB of caches
       # Content-addressed, so a stale entry can only miss, never change a result.
       - name: Restore ccache (LLVM)
         if: env.MAVERICKS_USE_CCACHE == '1'
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/ccache
-          key: ccache-${{ runner.os }}-linux-compiler-llvm-${{ github.run_id }}
+          key: ccache-${{ runner.os }}-linux-compiler-llvm
           restore-keys: ccache-${{ runner.os }}-linux-compiler-llvm-
       - uses: actions/download-artifact@v8
         with: { name: linux-compiler-tools, path: "${{ runner.temp }}" }
@@ -898,12 +929,19 @@ jobs:
       - name: ccache statistics
         if: ${{ !cancelled() && steps.llvm.outcome != 'skipped' && env.MAVERICKS_USE_CCACHE == '1' }}
         run: ccache -s
-      - name: Save ccache (LLVM), even when the build failed
-        if: ${{ !cancelled() && steps.llvm.outcome != 'skipped' && env.MAVERICKS_USE_CCACHE == '1' }}
+      # platform: GitHub keeps 10 GB of caches per repo, evicting the least recently used, and a cache key
+      #           is never overwritten: so main alone saves, replacing its one key per leg, and only after its build
+#           succeeded; branches only restore
+      - name: Drop main's previous ccache (LLVM), even when the build failed
+        if: ${{ steps.llvm.outcome == 'success' && env.MAVERICKS_USE_CCACHE == '1' && github.ref == 'refs/heads/main' }}
+        env: { GH_TOKEN: '${{ github.token }}', KEY: 'ccache-${{ runner.os }}-linux-compiler-llvm' }
+        run: gh cache delete "$KEY" -R "$GITHUB_REPOSITORY" || echo "no $KEY to drop"
+      - name: Save ccache (LLVM)
+        if: ${{ steps.llvm.outcome == 'success' && env.MAVERICKS_USE_CCACHE == '1' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/ccache
-          key: ccache-${{ runner.os }}-linux-compiler-llvm-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ccache-${{ runner.os }}-linux-compiler-llvm
       - name: Hand the work on
         run: tar --zstd -cf "$RUNNER_TEMP/linux-compiler-llvm.tar.zst" -C "$SWIFT_BUILD" work/llvm-linux
       - uses: actions/upload-artifact@v7
@@ -918,7 +956,7 @@ jobs:
     needs: [linux-compiler-probe, linux-compiler-llvm]
     if: needs.linux-compiler-probe.outputs.hit != 'true'
     runs-on: ubuntu-26.04
-    permissions: { contents: read }
+    permissions: { contents: read, actions: write }   # actions: main replaces its ccache
     timeout-minutes: 355
     env:
       MAVERICKS_USE_CCACHE: ${{ needs.linux-compiler-probe.outputs.publish == 'yes' && '0' || '1' }}   # build-toolchain.sh launches its compilers through ccache
@@ -954,6 +992,7 @@ jobs:
           echo "MAVERICKS_BUILD_ROOT=$RUNNER_TEMP/mm-build" >> "$GITHUB_ENV"
           echo "SWIFT_BUILD=$RUNNER_TEMP/mm-build/swift" >> "$GITHUB_ENV"
           echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_MAXSIZE=1300M" >> "$GITHUB_ENV"   # platform: six legs at 1.3 GB keep the repo under GitHub's 10 GB of caches
       # The probe's hash is the run's: a job whose shipyard hashes otherwise would build, or restore, a compiler the
       # key it was looked up under does not describe.
       - name: Hash what the compiler's build reads (linux-compiler-probe's hash, or stop)
@@ -970,7 +1009,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/ccache
-          key: ccache-${{ runner.os }}-linux-compiler-swift-${{ github.run_id }}
+          key: ccache-${{ runner.os }}-linux-compiler-swift
           restore-keys: ccache-${{ runner.os }}-linux-compiler-swift-
       - uses: actions/download-artifact@v8
         with: { name: linux-compiler-tools, path: "${{ runner.temp }}" }
@@ -993,12 +1032,19 @@ jobs:
       - name: ccache statistics
         if: ${{ !cancelled() && steps.swift.outcome != 'skipped' && env.MAVERICKS_USE_CCACHE == '1' }}
         run: ccache -s
-      - name: Save ccache (swift), even when the build failed
-        if: ${{ !cancelled() && steps.swift.outcome != 'skipped' && env.MAVERICKS_USE_CCACHE == '1' }}
+      # platform: GitHub keeps 10 GB of caches per repo, evicting the least recently used, and a cache key
+      #           is never overwritten: so main alone saves, replacing its one key per leg, and only after its build
+#           succeeded; branches only restore
+      - name: Drop main's previous ccache (swift), even when the build failed
+        if: ${{ steps.swift.outcome == 'success' && env.MAVERICKS_USE_CCACHE == '1' && github.ref == 'refs/heads/main' }}
+        env: { GH_TOKEN: '${{ github.token }}', KEY: 'ccache-${{ runner.os }}-linux-compiler-swift' }
+        run: gh cache delete "$KEY" -R "$GITHUB_REPOSITORY" || echo "no $KEY to drop"
+      - name: Save ccache (swift)
+        if: ${{ steps.swift.outcome == 'success' && env.MAVERICKS_USE_CCACHE == '1' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/ccache
-          key: ccache-${{ runner.os }}-linux-compiler-swift-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ccache-${{ runner.os }}-linux-compiler-swift
       - name: Archive the compiler and ELF helpers
         run: ./scripts/linux-compiler-handoff.sh "$RUNNER_TEMP/swift-linux-compiler.tar.zst" "$SWIFT_BUILD"
       - uses: actions/upload-artifact@v7

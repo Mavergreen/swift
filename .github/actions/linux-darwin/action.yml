@@ -37,6 +37,7 @@ runs:
           echo "MAVERICKS_BUILD_ROOT=$B"
           echo "SWIFT_BUILD=$B/swift"
           echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
+          echo "CCACHE_MAXSIZE=1300M"   # platform: six legs at 1.3 GB keep the repo under GitHub's 10 GB of caches
           echo "LIPO=$CL/bin/llvm-lipo"
           echo "OTOOL=$CL/bin/llvm-otool"
           echo "NM=$CL/bin/llvm-nm"
