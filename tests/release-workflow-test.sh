@@ -10,12 +10,12 @@ T="$(mktemp -d "${TMPDIR:-/tmp}/release-workflow-test.XXXXXX")"
 trap 'rm -rf "$T"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-# Both shipped toolchain packages must be built on Linux. Only their target smoke and
+# Both shipped toolchain packages must be built on Linux, on a pinned ubuntu image (Renovate moves it). Only their target smoke and
 # the upstream mirror's Apple signature verification need the Apple-silicon runner.
 linux_cutover() {
   for job in build-cross build; do
     awk -v job="  $job:" '$0 == job { on = 1; next } /^  [a-z-]+:$/ { on = 0 } on' "$1" |
-      grep -qx '    runs-on: ubuntu-24.04' || { echo "$job must build the shipped toolchain on Linux"; return 1; }
+      grep -qE '^    runs-on: ubuntu-[0-9]+\.[0-9]+$' || { echo "$job must build the shipped toolchain on Linux"; return 1; }
   done
   awk '$0 == "  on-apple-silicon:" { on = 1; next } /^  [a-z-]+:$/ { on = 0 } on' "$1" > "$T/apple"
   grep -qx '    runs-on: macos-26' "$T/apple" &&
@@ -343,15 +343,25 @@ jobs_of() { awk '/^jobs:$/ { in_ = 1; next } in_ && /^  [A-Za-z][A-Za-z0-9_-]*:$
 # The compiler build: one named list, one key, three jobs on a miss, none on a hit.
 check_lb() {
   for j in linux-compiler-probe linux-compiler-tools linux-compiler-llvm linux-compiler-swift linux-runtime; do
-    job "$1" "$j" | grep -qx '    runs-on: ubuntu-24.04' || { echo "release.yml's $j does not run on the Linux seed's Ubuntu release"; return 1; }
+    # spec: build-toolchain.sh "the seed's lld is built for Ubuntu 24.04" -- a newer pinned image works (step 1's
+    #       lld stands in for the seed's), so the image is any pinned ubuntu, never ubuntu-latest
+    job "$1" "$j" | grep -qE '^    runs-on: ubuntu-[0-9]+\.[0-9]+$' || { echo "release.yml's $j does not run on a pinned ubuntu image"; return 1; }
   done
   # The Linux jobs only read the repo: release.yml's own contents: write is never theirs, and no checkout leaves
   # the token behind for a later step.
   for j in linux-compiler-probe linux-compiler-tools linux-compiler-llvm linux-compiler-swift linux-runtime; do
     job "$1" "$j" > "$T/perm"
     awk '/^    permissions:/ { p = 1; sub(/^    permissions: */, ""); if ($0 != "") print; next } p && /^      / { sub(/^ +/, ""); print; next } p { exit }' "$T/perm" > "$T/perms"
-    [ "$(cat "$T/perms")" = '{ contents: read }' ] || [ "$(cat "$T/perms")" = 'contents: read' ] \
-      || { echo "release.yml's $j is not given contents: read alone (it would inherit the workflow's contents: write)"; return 1; }
+    sed -i.bak 's/ *#.*$//' "$T/perms"
+    # spec: fc59fc0 "one ccache per leg, saved only by main" -- actions: write, only beside the gh cache delete
+    #       that needs it, lets main replace its ccache; nothing else widens a Linux job's token
+    case "$(cat "$T/perms")" in
+      '{ contents: read }'|'contents: read') ;;
+      '{ contents: read, actions: write }')
+        grep -q 'gh cache delete' "$T/perm" \
+          || { echo "release.yml's $j is given actions: write but deletes no cache"; return 1; } ;;
+      *) echo "release.yml's $j is not given contents: read alone (it would inherit the workflow's contents: write)"; return 1 ;;
+    esac
     awk '/uses: actions\/checkout@/ { c = 1; n++ } c && /persist-credentials: false/ { ok++; c = 0 } /^      - / && !/actions\/checkout@/ { c = 0 } END { exit !(n && n == ok) }' "$T/perm" \
       || { echo "release.yml's $j checks out with persist-credentials left on"; return 1; }
   done
@@ -463,7 +473,7 @@ lb_first() {
   cmp -s "$LB" "$T/m.yml" && fail "the mutant where $why changed nothing"
   if check_lb "$T/m.yml" > "$T/why"; then fail "the Linux-build check passed a release.yml where $why"; fi
 }
-lb_first "a job runs on macOS" '    runs-on: ubuntu-24.04' '    runs-on: macos-26'
+lb_first "a job runs on macOS" '    runs-on: ubuntu-26.04' '    runs-on: macos-26'
 lb_first "a compiler job runs a script COMPILER_BUILD does not name" '        run: ./build-builtins.sh' '        run: ./build-builtins.sh' '      - name: x' '        run: ./mirror-toolchain.sh'
 lb_mutant "COMPILER_BUILD omits a script the jobs run" 's/^  COMPILER_BUILD:.*$/  COMPILER_BUILD: build-llvm.sh build-toolchain.sh scripts\/linux-compiler-handoff.sh/'
 lb_mutant "linux-compiler-llvm builds the whole compiler" 's/--host linux --stop-after llvm$/--host linux/'
@@ -494,7 +504,8 @@ lb_mutant "a later stage resolves @v1 itself" '/^  linux-compiler-llvm:$/,/^  li
 lb_mutant "a later stage checks out shipyard's moving tag" '/^  linux-compiler-swift:$/,/^  linux-runtime:$/ s|^          ref: v\${{ needs.linux-compiler-probe.outputs.shipyard }}$|          ref: v1|'
 lb_mutant "linux-runtime does not say which shipyard it has" '/^  linux-runtime:$/,/^  vm-test-prebuilt:$/ { /echo "SHIPYARD_VERSION=\$PINNED" >> "\$GITHUB_ENV"/d; }'
 lb_first "a Linux job may write the repo" '    permissions: { contents: read }' '    permissions: { contents: write }'
-lb_mutant "a Linux job inherits the workflow's permissions" '/^  linux-compiler-llvm:$/,/^  linux-compiler-swift:$/ { /^    permissions: { contents: read }$/d; }'
+lb_mutant "a Linux job widens its token with no cache to delete" '/^  linux-compiler-tools:$/,/^  linux-compiler-llvm:$/ s/^    permissions: { contents: read }$/    permissions: { contents: read, actions: write }/'
+lb_mutant "a Linux job inherits the workflow's permissions" '/^  linux-compiler-llvm:$/,/^  linux-compiler-swift:$/ { /^    permissions: /d; }'
 lb_mutant "a Linux checkout keeps the token" '/^  linux-runtime:$/,/^  vm-test-prebuilt:$/ s/persist-credentials: false/persist-credentials: true/'
 lb_mutant "a Linux checkout says nothing of the token" '/^  linux-compiler-tools:$/,/^  linux-compiler-llvm:$/ s/^        with: { persist-credentials: false }$//'
 lb_mutant "the runtime job runs whatever the compiler did" "s/ || needs.linux-compiler-swift.result == 'success'//"
