@@ -6,8 +6,8 @@
 #   toolchain (CLANG22_PREFIX), and in both the archive made by that toolchain's llvm-libtool-darwin and
 #   llvm-lipo and read back by its llvm-nm, llvm-lipo and llvm-ar, never by the host's Apple tools. On a
 #   Linux host (a faked uname) it builds as modern mode does, with the clang22 fetch-clang22.sh prints
-#   there, whose Linux archive has no llvm-libtool-darwin: CMake told the target is Darwin, the host's
-#   own cmake, and each slice archived by that clang22's llvm-ar in place of llvm-libtool-darwin. Its
+#   there, whose Linux archive has no llvm-libtool-darwin: CMake told the target is Darwin, run by
+#   shipyard-cmake (the host's own cmake behind it), and each slice archived by that clang22's llvm-ar in place of llvm-libtool-darwin. Its
 #   check must refuse an archive whose members keep a date or owner, or that lacks a symbol the runtime
 #   links, and run the compat guard with that toolchain's readers. It must refuse an llvm-project that is
 #   not build-llvm.sh's extraction of LLVM_SHA, and never run git. In both modes no configure probe may ask
@@ -110,8 +110,8 @@ has modern "fetch-clang22"
 echo "-- linux (a Linux uname): clang22's Linux archive, CMake told the target is Darwin, llvm-ar archives each slice"
 FAKE_UNAME=Linux FAKE_CLANG22="$T/linux" run linux modern || fail "the linux build failed: $(cat "$T/linux.out")"
 has linux "fetch-clang22"
-has linux "cmake"
-lacks linux "shipyard-cmake"
+has linux "shipyard-cmake"
+if grep -qx cmake "$T/linux.log"; then fail "linux: ran the bare cmake, not shipyard-cmake"; fi
 for a in -DCMAKE_SYSTEM_NAME=Darwin -DCMAKE_SYSTEM_PROCESSOR=x86_64 \
          "-DCMAKE_C_COMPILER=<T>/linux/bin/clang" "-DCMAKE_LIPO=<T>/linux/bin/llvm-lipo" "-DCMAKE_LINKER=<T>/linux/bin/ld64.lld" \
          "-DCMAKE_LIBTOOL=<T>/w/builtins-x86/llvm-ar-as-libtool"; do has linux "  $a"; done

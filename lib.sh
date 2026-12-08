@@ -379,15 +379,12 @@ host_inputs_stamp() {
   done
 }
 
-# shipyard_cmake <arg>... -- runs the cmake that configures and installs this repo's builds: shipyard-cmake,
-# the family's pinned CMake, on a Mac (and OS X 10.9), and the host's own cmake on Linux.
-# platform: shipyard-cmake exists to give Macs one pinned CMake; on Linux the family uses the host's own
-#           cmake by design, and shipyard installs no launcher there.
+# shipyard_cmake <arg>... -- runs the cmake that configures and installs this repo's builds: shipyard-cmake on
+# every host. It runs the family's pinned CMake on a Mac (and OS X 10.9) and the host's own cmake on Linux,
+# where install@v1 links the launcher into /usr/local/mavergreen/bin too, so no host branches here.
+# spec: SKILL.md "shipyard: consume its facilities" -- the same steps on Linux as on macOS
 shipyard_cmake() {
-  case "$(uname -s)" in
-    Linux) cmake "$@" ;;
-    *) shipyard-cmake "$@" ;;
-  esac
+  shipyard-cmake "$@"
 }
 
 # reuse_build_dir <dir> <stamp> -- keeps <dir> when its mavergreen-inputs.stamp holds exactly <stamp>;

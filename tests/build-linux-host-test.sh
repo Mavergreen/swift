@@ -6,7 +6,7 @@
 #   SWIFT_HOST_TOOLCHAIN_VERSION declares: it refuses mavericks mode, and the swift.org seed branch, whose
 #   installer check and expansion need pkgutil and ditto, before either runs. It reads Mach-O with
 #   clang22's llvm-otool, llvm-nm and llvm-strings, says so in step 1, and never runs otool, nm, strings,
-#   xcrun, dyld_info, pkgutil, ditto or git; it configures the stdlib with the host's cmake, for a Darwin
+#   xcrun, dyld_info, pkgutil, ditto or git; it configures the stdlib with shipyard-cmake, for a Darwin
 #   target on an x86_64 processor, with clang22's llvm-install-name-tool. A clang22 without one of those
 #   four stops step 1, naming it. scripts/imports-on-10.9.sh and scripts/guard.sh, on Linux, refuse to
 #   run without the reader each needs named, saying which. Everything is faked; ninja stops the build
@@ -27,13 +27,13 @@ H="$T/tc"; mkdir -p "$H/bin" "$H/lib/swift/macosx" "$H/lib/clang/21/include" "$H
 : > "$H/bin/swift-frontend"; : > "$H/bin/clang"; : > "$H/bin/ld64.lld"; : > "$H/lib/clang/21/lib/darwin/libclang_rt.osx.a"
 # uname says Linux; every macOS-only tool, and the Mac's readers and launcher, log that they ran and fail.
 printf '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; *) echo Linux ;; esac\n' > "$T/fakebin/uname"
-for c in otool nm strings xcrun dyld_info pkgutil ditto lsbom git shipyard-cmake; do
+for c in otool nm strings xcrun dyld_info pkgutil ditto lsbom git cmake; do
   printf '#!/bin/sh\necho "%s $*" >> "%s/log"\nexit 1\n' "$c" "$T" > "$T/fakebin/$c"
 done
-# The host's cmake records its arguments and leaves a cache; the build (ninja) stops the run.
-cat > "$T/fakebin/cmake" <<F
+# shipyard-cmake records its arguments and leaves a cache; the build (ninja) stops the run.
+cat > "$T/fakebin/shipyard-cmake" <<F
 #!/bin/sh
-{ echo "cmake"; for a in "\$@"; do echo "  \$a"; done; } >> "$T/log"
+{ echo "shipyard-cmake"; for a in "\$@"; do echo "  \$a"; done; } >> "$T/log"
 b=""; for a in "\$@"; do if [ "\$b" = next ]; then mkdir -p "\$a" && : > "\$a/CMakeCache.txt"; b=""; elif [ "\$a" = -B ]; then b=next; fi; done
 F
 printf '#!/bin/sh\nexit 3\n' > "$T/fakebin/ninja"
@@ -139,7 +139,7 @@ build() {  # build.sh on "Linux"; $1 = MAVERICKS_MODE; SWIFT_HOST_TOOLCHAIN and 
     sh "$REPO/build.sh" ) > "$T/out" 2>&1
 }
 no_mac_tools() {
-  if grep -E '^(otool|nm|strings|xcrun|dyld_info|pkgutil|ditto|lsbom|git|shipyard-cmake) ' "$T/log"; then
+  if grep -E '^(otool|nm|strings|xcrun|dyld_info|pkgutil|ditto|lsbom|git|cmake) ' "$T/log"; then
     fail "$1: ran a macOS-only tool or the Mac's reader (above): $(cat "$T/out")"
   fi
 }
@@ -164,7 +164,7 @@ for old in native cross; do
   [ ! -s "$T/log" ] || fail "'$old' ran [$(head -1 "$T/log")] before refusing"
 done
 
-echo "-- modern mode, the named prefix: clang22's readers, the host's cmake for a Darwin target; no macOS-only tool"
+echo "-- modern mode, the named prefix: clang22's readers, shipyard-cmake for a Darwin target; no macOS-only tool"
 if build modern; then fail "build.sh got past a build that failed: $(cat "$T/out")"; fi
 grep -qxF "    host toolchain $H: release $SWIFT_VERSION-mavericks.9 (declared by SWIFT_HOST_TOOLCHAIN_VERSION)" "$T/out" \
   || fail "did not take the named prefix's declared release: $(cat "$T/out")"
@@ -172,7 +172,7 @@ grep -qxF "    readers: $C22/bin/llvm-otool, $C22/bin/llvm-nm and $C22/bin/llvm-
   || fail "did not pick clang22's readers: $(cat "$T/out")"
 grep -q "^llvm-otool -arch x86_64 -l $T/sdk-cache/stubs/MacOSX10.9.sdk/usr/lib/libSystem.B.dylib\$" "$T/log" \
   || fail "did not read the 10.9 SDK's libSystem with clang22's llvm-otool: $(cat "$T/log")"
-grep -qx 'cmake' "$T/log" || fail "the stdlib was not configured with the host's cmake: $(cat "$T/out")"
+grep -qx 'shipyard-cmake' "$T/log" || fail "the stdlib was not configured with shipyard-cmake: $(cat "$T/out")"
 for a in -DCMAKE_SYSTEM_NAME=Darwin -DCMAKE_SYSTEM_PROCESSOR=x86_64 "-DCMAKE_INSTALL_NAME_TOOL=$C22/bin/llvm-install-name-tool" \
          "-DCMAKE_AR=$C22/bin/llvm-ar" -DCMAKE_OSX_ARCHITECTURES=x86_64; do
   grep -qxF -e "  $a" "$T/log" || fail "the stdlib configure lacks $a: $(cat "$T/log")"
