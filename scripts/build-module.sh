@@ -129,7 +129,7 @@ if [ -n "$IMPORTER" ]; then
   recaulk_vfs_yaml "$SDK" "$IMPORTER" "$WORK/recaulk-vfs.yaml" || { echo "build-module.sh: could not write the importer's overlay for $SDK" >&2; exit 1; }
   IMPFLAGS="-Xcc -ivfsoverlay -Xcc $WORK/recaulk-vfs.yaml"
 fi
-[ -z "$SDKVIEW" ] || IMPFLAGS="$IMPFLAGS -Xcc -ivfsoverlay -Xcc $SDKVIEW"
+[ -z "$SDKVIEW" ] || IMPFLAGS="$IMPFLAGS -Xcc -ivfsoverlay -Xcc $SDKVIEW$(recaulk_provider_xcc)"
 [ -z "$APINOTES" ] || IMPFLAGS="$IMPFLAGS -Xcc -iapinotes-modules -Xcc $APINOTES"
 UNXFLAGS=""; [ -z "$UNX" ] || UNXFLAGS="-Xlinker -unexported_symbols_list -Xlinker $UNX"
 # shellcheck disable=SC2086  # every word is space-free: the build root (lib.sh refuses whitespace), the

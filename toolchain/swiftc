@@ -111,6 +111,8 @@ VFS="$CACHE/importer-$VFSKEY.yaml"; VFSTMP="$CACHE/.importer-$VFSKEY.$$"
 trap 'rm -f "$VFSTMP"' EXIT
 { recaulk_vfs_yaml "$VSDK" "$IMPORTER" "$VFSTMP" && mv -f "$VFSTMP" "$VFS"; } 2>/dev/null \
   || { echo "swiftc: could not write the importer's overlay $VFS" >&2; exit 1; }
+# spec: INGREDIENTS.md "Recaulk" -- the provider groups libswiftFoundation carries, as lib.sh's recaulk_provider_xcc,
+#       which this script cannot source (tests/swiftc-wrapper-test.sh keeps them the same).
 SWIFT_AVOID_WARNING_USING_OLD_DRIVER=1; export SWIFT_AVOID_WARNING_USING_OLD_DRIVER
 # _Concurrency is imported implicitly, as Apple's swiftc does: the runtime pkg carries libswift_Concurrency.
 # _StringProcessing is not shipped, so its implicit import stays off.
@@ -121,4 +123,5 @@ exec "$BIN/swift-frontend" --driver-mode=swiftc \
   -Xfrontend -disable-implicit-string-processing-module-import \
   -no-stdlib-rpath -Xlinker -rpath -Xlinker /usr/local/mavergreen/swift-runtime/lib/swift \
   -Xcc -ivfsoverlay -Xcc "$VFS" -Xcc -ivfsoverlay -Xcc "$VIEW/overlay.json" \
+  -Xcc -DRECAULK_OBJC_PROVIDER_timer -Xcc -DRECAULK_OBJC_PROVIDER_foundation \
   "$@"

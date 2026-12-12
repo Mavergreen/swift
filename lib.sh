@@ -176,6 +176,14 @@ recaulk_vfs_yaml() {
   } > "$3"
 }
 
+# spec: INGREDIENTS.md "Recaulk" -- the Objective-C provider groups libswiftFoundation carries (build.sh keeps each
+#       ___recaulk_objc_activate_<group>), whose gated declarations the importer is shown by defining
+#       RECAULK_OBJC_PROVIDER_<group>; toolchain/swiftc passes the same defines to every program.
+RECAULK_FOUNDATION_GROUPS="timer foundation"
+recaulk_provider_xcc() {
+  for _rp_g in $RECAULK_FOUNDATION_GROUPS; do printf ' -Xcc -DRECAULK_OBJC_PROVIDER_%s' "$_rp_g"; done
+}
+
 # recaulk_importer_layout <recaulk-prefix> <Dispatch.modulemap> <version> <dir> -- lays out <dir> as
 # recaulk_vfs_yaml's <importer> reads it: <recaulk-prefix>'s include/recaulk/dispatch/dispatch.h and
 # pthread/qos.h, the module map (toolchain/Dispatch.modulemap) and a VERSION file holding <version>. A

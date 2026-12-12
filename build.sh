@@ -523,7 +523,8 @@ build_overlay CoreGraphics swiftCoreGraphics --recaulk-importer "$DISPATCH_IMPOR
 #       the class lacks them, once its activation root is linked; Foundation, which holds the classes, is the
 #       overlay's strong link, so it is loaded before that constructor runs. recaulk_subset picks each root's
 #       members and what they call in the archive, and lists every global they define for the unexported list.
-RECAULK_FOUNDATION_ROOTS="___recaulk_objc_activate_timer ___recaulk_objc_activate_foundation"
+RECAULK_FOUNDATION_ROOTS=""
+for _fg in $RECAULK_FOUNDATION_GROUPS; do RECAULK_FOUNDATION_ROOTS="${RECAULK_FOUNDATION_ROOTS:+$RECAULK_FOUNDATION_ROOTS }___recaulk_objc_activate_$_fg"; done
 RECAULK_FOUNDATION_A="$ROOT/recaulk-foundation.a"; RECAULK_FOUNDATION_UNX="$ROOT/recaulk-foundation.unexported"
 # shellcheck disable=SC2086  # space-free symbol names
 ( NM="$X/llvm-nm"; AR="$X/llvm-ar"; RECAULK_EXPECTED_SHADOWS=""

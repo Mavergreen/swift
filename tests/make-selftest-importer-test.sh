@@ -38,7 +38,7 @@ run() {  # run <env assignments>... -- the default mode over the fake toolchain
 
 rm -f "$T/argv"
 run || { cat "$T/log"; fail "make-selftest.sh failed with no importer"; }
-! grep -q -e '-ivfsoverlay\|-iapinotes-modules' "$T/argv" || fail "importer flags without the variables: $(cat "$T/argv")"
+! grep -q -e '-ivfsoverlay\|-iapinotes-modules\|RECAULK_OBJC_PROVIDER' "$T/argv" || fail "importer flags without the variables: $(cat "$T/argv")"
 [ "$(grep -c "$T/work/overlays/sdk-view" "$T/log")" = 1 ] \
   || fail "no one-line warning naming the missing SDK view: $(cat "$T/log")"
 
@@ -47,6 +47,7 @@ run RECAULK_IMPORTER="$T/imp" APINOTES="$T/apn" || { cat "$T/log"; fail "make-se
 [ "$(grep -c . "$T/argv")" = 2 ] || fail "not two compiles (-O, -Onone): $(cat "$T/argv")"
 while IFS= read -r line; do
   case "$line" in *"<-Xcc><-ivfsoverlay><-Xcc><"*"><-Xcc><-iapinotes-modules><-Xcc><$T/apn>"*) ;; *) fail "a compile lacks the flags: $line" ;; esac
+  case "$line" in *RECAULK_OBJC_PROVIDER*) fail "provider defines without the SDK view: $line" ;; esac
 done < "$T/argv"
 . "$REPO/lib.sh"
 recaulk_vfs_yaml "$SDK" "$T/imp" "$T/want.yaml" || fail "recaulk_vfs_yaml failed"
@@ -72,10 +73,12 @@ mkdir -p "$V/sdk/MacOSX10.9.sdk" "$OV/sdk/MacOSX10.9.sdk"; echo '{}' > "$V/overl
 rm -f "$T/argv" "$T/yaml-seen"
 run || { cat "$T/log"; fail "make-selftest.sh failed with the build root's SDK view"; }
 [ "$(grep -c . "$T/argv")" = 2 ] || fail "not two compiles (-O, -Onone): $(cat "$T/argv")"
+PROV="$(for w in $(recaulk_provider_xcc); do printf '<%s>' "$w"; done)"
+[ -n "$PROV" ] || fail "lib.sh's recaulk_provider_xcc names no provider group"
 while IFS= read -r line; do
   case "$line" in *"<-sdk><$V/sdk/MacOSX10.9.sdk>"*) ;; *) fail "a compile is not against the view's SDK: $line" ;; esac
-  case "$line" in *"<-Xcc><-ivfsoverlay><-Xcc><"*"><-Xcc><-ivfsoverlay><-Xcc><$V/overlay.json><-Xcc><-iapinotes-modules><-Xcc><$T/work/overlays/src/apinotes>"*) ;;
-    *) fail "a compile lacks the build root's SDK view after the importer's YAML: $line" ;; esac
+  case "$line" in *"<-Xcc><-ivfsoverlay><-Xcc><"*"><-Xcc><-ivfsoverlay><-Xcc><$V/overlay.json>$PROV<-Xcc><-iapinotes-modules><-Xcc><$T/work/overlays/src/apinotes>"*) ;;
+    *) fail "a compile lacks the build root's SDK view, then lib.sh's provider defines, after the importer's YAML: $line" ;; esac
 done < "$T/argv"
 recaulk_vfs_yaml "$V/sdk/MacOSX10.9.sdk" "$T/work/overlays/recaulk-importer" "$T/want-view.yaml" || fail "recaulk_vfs_yaml failed"
 cmp -s "$T/want-view.yaml" "$T/yaml-seen" || fail "the importer's YAML is not lib.sh's for the view's SDK: $(cat "$T/yaml-seen")"

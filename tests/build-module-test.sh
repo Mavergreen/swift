@@ -128,6 +128,9 @@ printf '%s\n' "$(cat "$ARGV")" | awk -v y="$T/r3/work/tmp/recaulk-vfs.yaml" -v w
   p1 == "-Xcc" && p2 == "-iapinotes-modules" && $0 == "'"$T"'/apn" { a = 1 }
   { p2 = p1; p1 = $0 }
   END { exit !(v && sv > v && a) }' || fail "the compile's argv lacks -Xcc -ivfsoverlay -Xcc <work>/recaulk-vfs.yaml, then -Xcc -ivfsoverlay -Xcc <view>, or -Xcc -iapinotes-modules -Xcc <dir>: $(cat "$ARGV")"
+for w in $(recaulk_provider_xcc); do
+  [ "$w" = -Xcc ] || grep -qxF -- "$w" "$ARGV" || fail "--sdk-view without lib.sh's provider define $w: $(cat "$ARGV")"
+done
 [ -f "$T/r3/work/tmp/recaulk-vfs.yaml" ] || fail "no YAML in --work"
 grep -qF "'$SDK/usr/include/dispatch'" "$T/r3/work/tmp/recaulk-vfs.yaml" || fail "the YAML does not name the SDK: $(cat "$T/r3/work/tmp/recaulk-vfs.yaml")"
 grep -qF "'$T/imp/dispatch/dispatch.h'" "$T/r3/work/tmp/recaulk-vfs.yaml" || fail "the YAML does not name the importer: $(cat "$T/r3/work/tmp/recaulk-vfs.yaml")"
@@ -135,7 +138,7 @@ rm -f "$ARGV"
 MAVERICKS_BUILD_ROOT="$T/r3" SWIFT_WORK="$T/r3/work" SWIFTC="$T/recorder" sh "$BM" --name Tiny --link-name swiftTiny --sdk "$SDK" \
   --resource-dir "$HTC/lib/swift" --availability "$T/r3/work/avail.def" --work "$T/r3/work/tmp" --out "$T/r3/work/out" \
   -- "$T/r3/work/src/Tiny.swift" > "$T/log6" 2>&1 || { cat "$T/log6"; fail "build-module.sh without them failed"; }
-if grep -qe '-ivfsoverlay\|-iapinotes-modules' "$ARGV"; then fail "the importer's flags are there without the options: $(cat "$ARGV")"; fi
+if grep -qe '-ivfsoverlay\|-iapinotes-modules\|RECAULK_OBJC_PROVIDER' "$ARGV"; then fail "the importer's flags are there without the options: $(cat "$ARGV")"; fi
 for o in --recaulk-importer --apinotes; do
   if MAVERICKS_BUILD_ROOT="$T/r3" SWIFT_WORK="$T/r3/work" SWIFTC="$T/recorder" sh "$BM" --name Tiny --link-name swiftTiny --sdk "$SDK" \
     --resource-dir "$HTC/lib/swift" --availability "$T/r3/work/avail.def" --work "$T/r3/work/tmp" --out "$T/r3/work/out" \

@@ -222,6 +222,15 @@ and non-external, and no `___recaulk_` name exported; `tests/build-module-test.s
 fixture with and without each half. `tests/foundation_providers_test.swift`, in the gate, calls each method on 10.9
 with a known answer, holding its implementation to libswiftFoundation's there and to the OS's where the OS has it.
 
+Since 20261211.1 Recaulk's SDK view marks a gated provider's declarations unavailable (Recaulk's README,
+"Declarations that fail to compile until you opt in") unless `RECAULK_OBJC_PROVIDER_<group>` is defined, so the
+timer initializers would no longer compile. The toolchain's `swiftc` passes `-Xcc -DRECAULK_OBJC_PROVIDER_<group>`
+for each group libswiftFoundation carries (`lib.sh`'s `RECAULK_FOUNDATION_GROUPS`, from which `build.sh` takes its
+roots), and `build-module.sh` and `make-selftest.sh` pass the same with the SDK view, so the overlays and the
+tests see what every program sees. Swift's importer emits no reference to a root, and libswiftFoundation's link
+keeps each one with `-u`, so a program's own link needs neither `librecaulk-objc.a` nor `-u`. AppKit's groups
+stay gated: no runtime library carries them.
+
 Each image that links Recaulk has its own copy of it, and since 20261120 those copies share a block's cancel
 state, as they share a queue's activation: Recaulk keys both by process-unique selectors, so a raw C block the
 program's own copy of Recaulk created (the toolchains link one into every program, below) and the overlay's copy

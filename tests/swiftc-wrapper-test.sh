@@ -23,7 +23,8 @@
 #   temporary file is left behind, whether the exec succeeds or fails; a toolchain without the importer's
 #   directory, or a cache path the YAML could not quote, is refused before the driver runs. With HOME unset,
 #   not a directory or read-only the cache is ${TMPDIR:-/tmp}/mavergreen-swift-<uid> (mode 700) instead, and
-#   the compile goes on. The toolchain may be read-only: nothing is written under it.
+#   the compile goes on. The toolchain may be read-only: nothing is written under it. After the view's overlay the
+#   driver is given -Xcc -DRECAULK_OBJC_PROVIDER_<group> for each group lib.sh's recaulk_provider_xcc names.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -118,6 +119,10 @@ $VFS
 -ivfsoverlay
 -Xcc
 $VIEW/overlay.json
+-Xcc
+-DRECAULK_OBJC_PROVIDER_timer
+-Xcc
+-DRECAULK_OBJC_PROVIDER_foundation
 foo.swift
 -o
 foo"
@@ -186,6 +191,8 @@ done
 recaulk_vfs_yaml "$VIEW/sdk/MacOSX10.9.sdk" "$P/lib/swift/recaulk-importer" "$T/lib.yaml" || fail "recaulk_vfs_yaml failed"
 cmp -s "$T/lib.yaml" "$VFS" || fail "the wrapper's YAML is not recaulk_vfs_yaml's:
 $(diff "$T/lib.yaml" "$VFS")"
+prov="$(printf '%s\n' "$out" | awk 'prev == "-Xcc" && /^-DRECAULK_OBJC_PROVIDER_/ { printf " -Xcc %s", $0 } { prev = $0 }')"
+[ "$prov" = "$(recaulk_provider_xcc)" ] || fail "the wrapper's provider defines are '$prov', not lib.sh's recaulk_provider_xcc '$(recaulk_provider_xcc)'"
 yamls() { ls -A "$CACHE" | grep -v '^sdk-view$' | wc -l | tr -d ' '; }
 [ "$(yamls)" = 1 ] || fail "the cache holds more than the YAML and the views: $(ls -A "$CACHE")"
 VFS2="$(SDKROOT="$T/other-sdk" "$P/bin/swiftc" foo.swift | argv_after -ivfsoverlay)"
