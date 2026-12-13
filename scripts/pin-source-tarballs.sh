@@ -20,6 +20,10 @@
 #          signature check passes against the PINNED key fingerprint, never against the old hash. A tarball
 #          that fails it writes nothing and exits 1. This downloads ~1.1 GB, and the bot runs it only when a
 #          source pin moved (a Swift bump). Needs gpg for that row.
+#          DARWIN_SEED_PKG_SHA256 is a fifth: swift.org's macOS installer for SWIFT_VERSION (TOOLCHAIN_URL) is
+#          downloaded, and its hash written only if shipyard's verify-apple-pkg.sh passes it against the
+#          PINNED TOOLCHAIN_SIGNER (Apple's chain, the signature and every file's checksum, on any host);
+#          a pkg it refuses writes nothing and exits 1. Needs python3 and OpenSSL 1.1 or later for that row.
 #          Needs curl, git, tar, shasum, gpg and shipyard (msc.sh).
 set -eu
 CHECK=0
@@ -43,8 +47,9 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"
 . "$HERE/msc.sh"    # -> $SHIPYARD (fetch_pinned_source.sh --url, clone_pinned.sh, mavericks_fetch.sh's shipyard_curl)
 [ -f "$SHIPYARD/fetch_pinned_source.sh" ] || fail "the shipyard at $SHIPYARD has no fetch_pinned_source.sh -- install a newer shipyard pkg"
 [ -f "$SHIPYARD/mavericks_fetch.sh" ] || fail "the shipyard at $SHIPYARD has no mavericks_fetch.sh"
+[ -f "$SHIPYARD/verify-apple-pkg.sh" ] || fail "the shipyard at $SHIPYARD has no verify-apple-pkg.sh -- install shipyard v1.0.1103 or later"
 . "$SHIPYARD/mavericks_fetch.sh"
-for pin in LLVM_TARBALL_SHA256 SWIFT_TARBALL_SHA256 CMARK_TARBALL_SHA256 LINUX_SEED_SHA256; do
+for pin in LLVM_TARBALL_SHA256 SWIFT_TARBALL_SHA256 CMARK_TARBALL_SHA256 LINUX_SEED_SHA256 DARWIN_SEED_PKG_SHA256; do
   grep -q "^$pin=\"[0-9a-f]*\"" "$HERE/pins.env" || fail "pins.env has no $pin=\"...\" line"
 done
 T="$(mktemp -d "${TMPDIR:-/tmp}/pin-source-tarballs.XXXXXX")"
@@ -112,6 +117,24 @@ elif [ "$LINUX_SEED_SHA256" != "$sha" ]; then
   echo "    $pin moves"
 fi
 rm -f "$T/seed.tar.gz"
+# The Darwin seed: the hash is written only for an installer Apple's chain says TOOLCHAIN_SIGNER signed.
+pin=DARWIN_SEED_PKG_SHA256
+echo "==> $pin: $TOOLCHAIN_URL"
+shipyard_curl "$TOOLCHAIN_URL" "$T/seed.pkg" || fail "could not fetch $TOOLCHAIN_URL"
+sh "$SHIPYARD/verify-apple-pkg.sh" "$T/seed.pkg" "$TOOLCHAIN_SIGNER" || fail "$TOOLCHAIN_URL is not signed by $TOOLCHAIN_SIGNER: writing nothing"
+sha="$(shasum -a 256 < "$T/seed.pkg" | cut -c1-64)"
+case "$sha" in *[!0-9a-f]*|'') fail "the Darwin seed's hash '$sha' is not 64 lowercase hex digits: writing nothing" ;; esac
+[ "${#sha}" -eq 64 ] || fail "the Darwin seed's hash '$sha' is not 64 lowercase hex digits: writing nothing"
+echo "    $sha (signed by $TOOLCHAIN_SIGNER)"
+if [ "$CHECK" = 1 ]; then
+  [ "$DARWIN_SEED_PKG_SHA256" = "$sha" ] || { echo "FAIL: pins.env's $pin is $DARWIN_SEED_PKG_SHA256, but $TOOLCHAIN_URL is $sha -- run sh scripts/pin-source-tarballs.sh and commit pins.env" >&2; rc=3; }
+elif [ "$DARWIN_SEED_PKG_SHA256" != "$sha" ]; then
+  awk -v k="$pin" -v v="$sha" 'index($0, k "=\"") == 1 { sub(/="[0-9a-f]*"/, "=\"" v "\"") } { print }' \
+    "$T/pins.env" > "$T/pins.env.next" && mv "$T/pins.env.next" "$T/pins.env" || fail "could not write $pin"
+  grep -q "^$pin=\"$sha\"" "$T/pins.env" || fail "could not write $pin into pins.env"
+  echo "    $pin moves"
+fi
+rm -f "$T/seed.pkg"
 [ "$CHECK" = 0 ] || finish "$rc"
 if cmp -s "$T/pins.env" "$HERE/pins.env"; then echo "pins.env: unchanged"; finish 0; fi
 cp "$T/pins.env" "$NEW" && mv "$NEW" "$HERE/pins.env" || fail "could not write pins.env"

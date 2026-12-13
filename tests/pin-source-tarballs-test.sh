@@ -15,7 +15,10 @@
 #   and clones them, and a copy of the repo's pins.env names the fixtures' commits. The fourth row,
 #   LINUX_SEED_SHA256, is written only for a seed tarball signed by the pinned key: a fake seed, signed by
 #   a throwaway key, stands in for swift.org's (tests/lib/fake-linux-seed.sh); a seed signed by another key
-#   writes nothing and exits 1. SKIPs (77) without gpg.
+#   writes nothing and exits 1. The fifth, DARWIN_SEED_PKG_SHA256, is written only for an installer
+#   shipyard's verify-apple-pkg.sh passes against the pinned TOOLCHAIN_SIGNER: a stub stands in for it,
+#   passing a fake installer that names that signer, and one that names another writes nothing and exits 1.
+#   SKIPs (77) without gpg.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -43,7 +46,19 @@ for n in llvm-project swift swift-cmark; do
 done
 # pins.env as the repo has it, its three commits the fixtures'.
 sed -e "s/^LLVM_SHA=\"[0-9a-f]*\"/LLVM_SHA=\"$C_llvm_project\"/" -e "s/^SWIFT_SHA=\"[0-9a-f]*\"/SWIFT_SHA=\"$C_swift\"/" \
-    -e "s/^CMARK_SHA=\"[0-9a-f]*\"/CMARK_SHA=\"$C_swift_cmark\"/" "$REPO/pins.env" > "$R/pins.env"
+    -e "s/^CMARK_SHA=\"[0-9a-f]*\"/CMARK_SHA=\"$C_swift_cmark\"/" -e "s|^TOOLCHAIN_URL=.*|TOOLCHAIN_URL=\"file://$T/darwin/served.pkg\"|" \
+    "$REPO/pins.env" > "$R/pins.env"
+# verify-apple-pkg.sh: passes an installer that names the signer it is asked about, refuses (its 1) any other.
+cat > "$T/shipyard/verify-apple-pkg.sh" <<'F'
+#!/bin/sh
+grep -qxF "signed by: $2" "$1" || { echo "verify-apple-pkg: $1: not signed by $2" >&2; exit 1; }
+F
+SIGNER="$(. "$REPO/pins.env" && echo "$TOOLCHAIN_SIGNER")"
+mkdir -p "$T/darwin"
+printf 'signed by: %s\n' "$SIGNER" > "$T/darwin/good.pkg"
+printf 'signed by: Developer ID Installer: Someone Else (XXXXXXXXXX)\n' > "$T/darwin/other.pkg"
+cp "$T/darwin/good.pkg" "$T/darwin/served.pkg"
+DARWIN_SHA="$(shasum -a 256 < "$T/darwin/good.pkg" | cut -c1-64)"
 # shipyard's --url exits 2 for a digest that is not 40 hex digits, as the real one does.
 cat > "$T/shipyard/fetch_pinned_source.sh" <<F
 #!/bin/sh
@@ -90,7 +105,8 @@ grep -qx "LLVM_TARBALL_SHA256=\"$(sum llvm-project "$C_llvm_project")\"" "$R/pin
 grep -qx "SWIFT_TARBALL_SHA256=\"$(sum swift "$C_swift")\"" "$R/pins.env" || fail "SWIFT_TARBALL_SHA256: $(grep SWIFT_TARBALL "$R/pins.env")"
 grep -qx "CMARK_TARBALL_SHA256=\"$(sum swift-cmark "$C_swift_cmark")\"" "$R/pins.env" || fail "CMARK_TARBALL_SHA256: $(grep CMARK_TARBALL "$R/pins.env")"
 grep -qx "LINUX_SEED_SHA256=\"$SEED_SHA\"" "$R/pins.env" || fail "LINUX_SEED_SHA256: $(grep LINUX_SEED_SHA256 "$R/pins.env")"
-[ "$(diff "$T/before" "$R/pins.env" | grep -c '^[<>]')" = 8 ] || fail "changed more than the four pins: $(diff "$T/before" "$R/pins.env")"
+grep -qx "DARWIN_SEED_PKG_SHA256=\"$DARWIN_SHA\"" "$R/pins.env" || fail "DARWIN_SEED_PKG_SHA256: $(grep DARWIN_SEED_PKG_SHA256 "$R/pins.env")"
+[ "$(diff "$T/before" "$R/pins.env" | grep -c '^[<>]')" = 10 ] || fail "changed more than the five pins: $(diff "$T/before" "$R/pins.env")"
 cp "$R/pins.env" "$T/after"; touch -t 200001010000 "$R/pins.env"
 run; want 0 "a second run"
 cmp -s "$T/after" "$R/pins.env" && [ -z "$(find "$R/pins.env" -newer "$T/after")" ] || fail "a second run, the pins current, rewrote pins.env"
@@ -118,6 +134,24 @@ cmp -s "$T/seedstale" "$R/pins.env" || fail "a badly signed seed wrote pins.env"
 SEED_SIG="file://$SRV/good.sig"
 run; want 0 "a bumped seed, signed by the pinned key"
 grep -qx "LINUX_SEED_SHA256=\"$SEED_SHA\"" "$R/pins.env" || fail "the seed's hash was not written: $(grep LINUX_SEED_SHA256 "$R/pins.env")"
+
+echo "-- the Darwin seed: a stale hash is named by --check; an installer verify-apple-pkg.sh refuses writes nothing, exit 1"
+sed "s/^DARWIN_SEED_PKG_SHA256=\"[0-9a-f]*\"/DARWIN_SEED_PKG_SHA256=\"$Z\"/" "$T/seedbase" > "$T/darwinstale"
+cp "$T/darwinstale" "$R/pins.env"
+run --check; want 3 "--check on a stale DARWIN_SEED_PKG_SHA256"
+grep -q "pins.env's DARWIN_SEED_PKG_SHA256 is 0000" "$T/out" || fail "did not name the stale Darwin seed pin: $(cat "$T/out")"
+cmp -s "$T/darwinstale" "$R/pins.env" || fail "--check wrote pins.env"
+cp "$T/darwin/other.pkg" "$T/darwin/served.pkg"
+for mode in "" --check; do
+  # shellcheck disable=SC2086  # "" is no argument
+  run $mode; want 1 "an installer signed by someone else ${mode:-write}"
+  grep -q "is not signed by $SIGNER: writing nothing" "$T/out" || fail "a refused installer named no signature failure: $(cat "$T/out")"
+  cmp -s "$T/darwinstale" "$R/pins.env" || fail "a refused installer wrote pins.env"
+  [ -z "$(left)" ] || fail "a refused installer left: $(left)"
+done
+cp "$T/darwin/good.pkg" "$T/darwin/served.pkg"
+run; want 0 "a bumped installer, signed by TOOLCHAIN_SIGNER"
+grep -qx "DARWIN_SEED_PKG_SHA256=\"$DARWIN_SHA\"" "$R/pins.env" || fail "the Darwin seed's hash was not written: $(grep DARWIN_SEED_PKG_SHA256 "$R/pins.env")"
 cp "$T/stale" "$R/pins.env"   # swift-stale again, as the next section expects
 
 echo "-- a tarball that is not its commit's tree is refused: exit 1, nothing written, nothing left"
