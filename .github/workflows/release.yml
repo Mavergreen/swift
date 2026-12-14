@@ -136,6 +136,63 @@ jobs:
             --mode "$mode" --publishing ${{ needs.version.outputs.publish }}
           echo "tag=$t" >> "$GITHUB_OUTPUT"
 
+  # spec: QUEUE 261 -- the repo's tests run on every push, here; the ones Linux skips run in the 10.9 guest
+  #       (vm-test-prebuilt) and on a modern Mac (macos-tests), as scripts/macos-tests.sh lists them
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - name: Run the repo's tests
+        run: MAVERICKS_BUILD_ROOT="$RUNNER_TEMP/mm-tests" sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh"
+
+  macos-tests-scope:
+    needs: [version, version-check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: read }
+    outputs:
+      decision: ${{ steps.scope.outputs.decision }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - name: The release notes generate, before a Mac is spent
+        env:
+          VER: ${{ needs.version.outputs.version }}
+        run: |
+          sh "$SHIPYARD_SCRIPTS/release-notes.sh" --tag "$VER" --version "$VER" \
+            --product Swift --short swift-runtime --min-os 10.9.5 --out "$RUNNER_TEMP/RELEASE_NOTES.md"
+      - name: Whether the macOS-only tests' inputs changed
+        id: scope
+        env:
+          BASE: ${{ github.event.before }}
+          PUBLISH: ${{ needs.version.outputs.publish }}
+        run: |
+          set -eu
+          line="$(sh scripts/macos-tests.sh scope "$BASE" "$GITHUB_SHA")"
+          if [ "$PUBLISH" = yes ]; then line="run this run publishes"; fi
+          echo "$line"
+          echo "decision=${line%% *}" >> "$GITHUB_OUTPUT"
+
+  # platform: these need a modern Mac's own tools (dyld_info, xcrun's SDK, pkgutil and PlistBuddy, cctools'
+  #           output); INGREDIENTS.md declares the job, and each test leaves it when it is ported (QUEUE 298)
+  macos-tests:
+    needs: [version-check, macos-tests-scope]
+    if: ${{ needs.macos-tests-scope.outputs.decision == 'run' }}
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - name: Run the modern Mac's tests
+        run: MAVERICKS_BUILD_ROOT="$RUNNER_TEMP/mm-tests" sh scripts/macos-tests.sh mac
+
   # Each target LLVM build runs on Linux and hands its configured tree to the corresponding frontend job.
   # The work root, SDK cache and workspace paths are identical on the Ubuntu runners.
   darwin-llvm:
@@ -355,8 +412,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: Mavergreen/shipyard/.github/actions/install@v1
-      - name: Run the repo's tests
-        run: MAVERICKS_BUILD_ROOT="$RUNNER_TEMP/mm-tests" sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh"
       - uses: actions/download-artifact@v8
         with:
           name: swift-arm64-smoke
@@ -506,8 +561,8 @@ jobs:
 
   # Sign and check all packages together after comparing the staged stdlib and builtins.
   collect:
-    needs: [version, linux-compiler-probe, build, build-cross, on-apple-silicon]
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    needs: [version, linux-compiler-probe, build, build-cross, on-apple-silicon, tests, macos-tests-scope, macos-tests]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.tests.result == 'success' && needs.macos-tests-scope.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.macos-tests.result) }}
     runs-on: ubuntu-latest
     outputs:
       version: ${{ needs.version.outputs.version }}
@@ -1261,6 +1316,7 @@ jobs:
             # platform: mavericks-clang-22 .35+ (components/clang22/version) has a preinstall that refuses without Longboat's 10.9 SDK installed as dev.mavergreen.longboat.sdk10-9, the name Longboat 20261129.1+ gives it by default.
             sudo /usr/local/mavergreen/bin/longboat sdk install 10.9
             install clang22/mavericks-clang-22-native-*.pkg
+            sh scripts/macos-tests.sh guest
             # spec: tests/run-selftest.sh's --loads -- a bundle built elsewhere must load every libswift* from this runtime, or not be gated.
             # platform: Guard Malloc makes cancellation_handler_concurrent too slow for the 2-vCPU guest; real 10.9 covers it (INGREDIENTS.md on-target:cancellation-gmalloc).
             # platform: 10.9's sh (bash 3.2.53) has a set -e that does not stop for a failing ( ... && ... ) subshell.

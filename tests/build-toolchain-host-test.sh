@@ -63,7 +63,7 @@ echo "seed-clang \$*" >> "$T/log"
 exec "\${0%/*}/ld.lld" --version
 F
 printf '#!/bin/sh\necho "ld.lld: error while loading shared libraries: libxml2.so.2: cannot open shared object file" >&2\nexit 127\n' > "$T/seed/usr/bin/lld"
-printf '#!/bin/sh\necho "Swift version 6.4.2 (swift.org seed)"\n' > "$T/seed/usr/bin/swift-frontend"
+printf '#!/bin/sh\necho "Swift version 9.9.9 (swift.org seed)"\n' > "$T/seed/usr/bin/swift-frontend"
 chmod +x "$T/seed/usr/bin/"*; echo seedcore > "$T/seed/usr/lib/swift/linux/libswiftCore.so"
 printf '#!/bin/sh\necho "%s/clang22"\n' "$T" > "$R/fetch-clang22.sh"
 printf '#!/bin/sh\necho "guard ALLOW=${MAVERICKS_ALLOW_ARCHS:-} LIPO=${LIPO:-} OTOOL=${OTOOL:-} NM=${NM:-} STRINGS=${STRINGS:-} $*" >> "%s/log"\n' "$T" > "$R/scripts/guard.sh"
@@ -156,7 +156,7 @@ case "${0##*/}:$*" in ld.lld:--version) echo "LLD 21.1.6 (compatible with GNU li
 F
 cat > "$T/tpl/swift-frontend" <<'F'
 #!/bin/sh
-echo "Swift version 6.4.2 (linux frontend)"; echo "Target: ${FAKE_FE_TARGET:-x86_64-apple-macosx10.9}"
+echo "Swift version 9.9.9 (linux frontend)"; echo "Target: ${FAKE_FE_TARGET:-x86_64-apple-macosx10.9}"
 F
 chmod +x "$T/tpl/"*
 cat > "$T/bin/ninja" <<F
@@ -502,7 +502,7 @@ lacks linux "native-helpers"
 lacks linux "guard "
 lacks linux "llvm-x86"
 if grep -q '^git ' "$T/linux.log"; then fail "linux ran git"; fi
-grep -qx '    host: Swift version 6.4.2 (swift.org seed)' "$T/linux.out" || fail "linux: did not print the seed's version: $(cat "$T/linux.out")"
+grep -qx '    host: Swift version 9.9.9 (swift.org seed)' "$T/linux.out" || fail "linux: did not print the seed's version: $(cat "$T/linux.out")"
 [ "$(readlink "$T/seed/usr/bin/ld.lld")" = "$W/llvm-linux/bin/lld" ] \
   || fail "linux: the seed's ld.lld is [$(readlink "$T/seed/usr/bin/ld.lld")], not step 1's lld"
 _ck="$(grep -nxF 'seed-clang -fuse-ld=lld -Wl,--version -o /dev/null' "$T/linux.log" | head -n 1 | cut -d: -f1)"

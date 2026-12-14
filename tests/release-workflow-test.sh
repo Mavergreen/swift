@@ -20,13 +20,37 @@ linux_cutover() {
   awk '$0 == "  on-apple-silicon:" { on = 1; next } /^  [a-z-]+:$/ { on = 0 } on' "$1" > "$T/apple"
   grep -qx '    runs-on: macos-26' "$T/apple" &&
     grep -q 'STAGE_HOST=arm64 sh tests/toolchain-smoke-test.sh' "$T/apple" &&
-    grep -q './mirror-toolchain.sh' "$T/apple" &&
-    grep -q 'run-repo-tests.sh' "$T/apple" ||
-    { echo "Apple-silicon acceptance must run the repo tests, execute the compiler and verify any first-release mirror"; return 1; }
+    grep -q './mirror-toolchain.sh' "$T/apple" ||
+    { echo "Apple-silicon acceptance must execute the compiler and verify any first-release mirror"; return 1; }
+  if grep -q 'run-repo-tests.sh' "$T/apple"; then echo "Apple-silicon acceptance runs the repo tests, which the tests job runs on Linux"; return 1; fi
+}
+
+# spec: QUEUE 261 -- the repo's tests run on Linux on every push; the ones Linux skips run in the 10.9 guest
+#       and, path-scoped, on a modern Mac; collect waits for all three
+repo_tests() {
+  awk '$0 == "  tests:" { on = 1; next } /^  [a-z-]+:$/ { on = 0 } on' "$1" > "$T/tj"
+  grep -qx '    runs-on: ubuntu-latest' "$T/tj" && grep -q 'run-repo-tests.sh' "$T/tj" && ! grep -q '^    if:' "$T/tj" \
+    || { echo "the tests job must run the repo's tests on Linux on every push"; return 1; }
+  awk '$0 == "  macos-tests:" { on = 1; next } /^  [a-z-]+:$/ { on = 0 } on' "$1" > "$T/mj"
+  grep -qxF "    if: \${{ needs.macos-tests-scope.outputs.decision == 'run' }}" "$T/mj" && grep -q 'sh scripts/macos-tests.sh mac$' "$T/mj" \
+    || { echo "macos-tests must run only the Mac's list, only when its scope says run"; return 1; }
+  awk '$0 == "  macos-tests-scope:" { on = 1; next } /^  [a-z-]+:$/ { on = 0 } on' "$1" > "$T/sj"
+  grep -qx '    runs-on: ubuntu-latest' "$T/sj" && grep -qF 'sh scripts/macos-tests.sh scope "$BASE" "$GITHUB_SHA"' "$T/sj" \
+    && grep -qF 'if [ "$PUBLISH" = yes ]; then line="run this run publishes"; fi' "$T/sj" \
+    || { echo "macos-tests-scope must scope on Linux, and always run when publishing"; return 1; }
+  awk '$0 == "  vm-test-prebuilt:" { on = 1; next } /^  [a-z-]+:$/ { on = 0 } on' "$1" > "$T/gj"
+  awk '/install clang22\/mavericks-clang-22-native/ { c = NR } /^            sh scripts\/macos-tests.sh guest$/ { g = NR } END { exit !(c && g > c) }' "$T/gj" \
+    || { echo "the 10.9 guest must run its list with clang22 installed"; return 1; }
+  awk '$0 == "  collect:" { on = 1; next } /^  [a-z-]+:$/ { on = 0 } on' "$1" > "$T/colj"
+  grep -q '^    needs: .*\btests, macos-tests-scope, macos-tests\]' "$T/colj" \
+    && grep -qF "needs.tests.result == 'success' && needs.macos-tests-scope.result == 'success' && contains(fromJSON('[\"success\",\"skipped\"]'), needs.macos-tests.result)" "$T/colj" \
+    || { echo "collect must wait for the tests, the scope and the macOS tests"; return 1; }
 }
 
 # The checks, on the workflow $1; the first that fails names itself on stdout.
 check() {
+  linux_cutover "$1" || return 1
+  repo_tests "$1" || return 1
   awk '/^  build:$/ { j = 1; next } /^  [a-z-]+:$/ { j = 0 } j' "$1" > "$T/job"
   awk '$0 == "  on-apple-silicon:" { on = 1; next } /^  [a-z-]+:$/ { on = 0 } on' "$1" > "$T/apple"
   grep -qx '    needs: \[version, linux-compiler-probe, darwin-llvm, build-cross\]' "$T/job" || { echo "build must need exactly its Linux prerequisites, never a macOS job"; return 1; }
@@ -175,6 +199,14 @@ mutant() {
   if check "$T/mutant.yml" > "$T/why"; then fail "accepted $1"; fi
   echo "  refused $1: $(cat "$T/why")"
 }
+mutant "the Mac running the repo tests again" '/^  on-apple-silicon:$/,/^  [a-z]/ s|^      - uses: actions/download-artifact@v8$|      - run: sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh"\
+      - uses: actions/download-artifact@v8|'
+mutant "a tests job on macOS" '/^  tests:$/,/^  macos-tests-scope:$/ s/^    runs-on: ubuntu-latest$/    runs-on: macos-26/'
+mutant "macos-tests on every push" "/^  macos-tests:\$/,/^  [a-z]/ { /decision == 'run'/d; }"
+mutant "a scope that skips publishing runs" '/line="run this run publishes"/d'
+mutant "a guest without the list" '/^            sh scripts\/macos-tests.sh guest$/d'
+mutant "collect that ignores the tests" "s/ \&\& needs.tests.result == 'success'//"
+mutant "collect that ignores a failed macOS test" "s/contains(fromJSON('\[\"success\",\"skipped\"\]'), needs.macos-tests.result)/true/"
 mutant "a build skipped on a failed need" '/^    if: \${{ !cancelled() }}$/d'
 mutant "a guard that only warns" '/a prerequisite for the required Swift build failed/{n;s/exit 1/true/;}'
 mutant "a guard after the checkout" '/^      - name: Fail unless both Linux builds can proceed$/,/^          exit 1$/d'
@@ -315,13 +347,13 @@ macos() {
 }
 ING="$REPO/INGREDIENTS.md"
 macos "$W" "$ING" > "$T/why" || fail "$(cat "$T/why")"
-for j in on-apple-silicon; do grep -qx "release.yml:$j" "$T/macjobs" || fail "the macOS parser missed release.yml:$j"; done
+for j in on-apple-silicon macos-tests; do grep -qx "release.yml:$j" "$T/macjobs" || fail "the macOS parser missed release.yml:$j"; done
 # Both version derivation and collection run on Linux.
 for j in version collect; do
   awk -v j="$j" '$0 == "  " j ":" { on = 1; next } /^  [a-z-]+:$/ { on = 0 } on' "$W" \
     | grep -qx '    runs-on: ubuntu-latest' || fail "release.yml's $j job does not run on Linux"
 done
-for j in on-apple-silicon; do
+for j in on-apple-silicon macos-tests; do
   sed "/^- macos-runner:release.yml:$j: /d" "$ING" > "$T/ing"
   if macos "$W" "$T/ing" > "$T/why"; then fail "accepted release.yml:$j on macOS undeclared"; fi
   echo "  refused $j undeclared: $(cat "$T/why")"
