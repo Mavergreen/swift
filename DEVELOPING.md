@@ -293,8 +293,8 @@ TableGen and Swift build helpers. They produce Mach-O compilers for arm64 macOS 
 Use the pinned Shipyard SDKs (11.3 and 10.9), the clang22 Linux archive, `gpg` for the Linux seed
 signature, and `bsdtar` (Ubuntu's `libarchive-tools`) for the Swift.org macOS installer. Linux verifies
 the installer against `DARWIN_SEED_PKG_SHA256` and extracts its Swift and Clang resources. The pin is
-the digest of an installer verified with `pkgutil` on macOS. To update it, verify the new installer
-using `mirror-toolchain.sh` on macOS before recording its digest.
+the digest of an installer that shipyard's `verify-apple-pkg.sh` verified against `TOOLCHAIN_SIGNER`;
+`scripts/pin-source-tarballs.sh` records it, on Linux or a Mac, and the pins bot runs that on a Swift bump.
 
 ```sh
 ./build-toolchain.sh --host arm64

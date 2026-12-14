@@ -576,7 +576,9 @@ literal, `LLVM_SWIFT_RELEASE`, only because Renovate needs a value of its own to
 A hash can only vouch for bytes someone has already seen, so every version bump needed a human to
 paste a new one. The signing identity is stable across releases, so `TOOLCHAIN_SIGNER` verifies a
 version that does not exist yet. Upstream publishes no GPG signature for the macOS `.pkg`; it is an
-Apple-signed installer, so `pkgutil` is the check that exists.
+Apple-signed installer, so its Apple signature is the check that exists: `pkgutil` on a Mac, and
+shipyard's `verify-apple-pkg.sh` anywhere. The Linux build's `DARWIN_SEED_PKG_SHA256` is recorded by the
+pins bot only after `verify-apple-pkg.sh` passes, so a Swift bump needs no hand-made pin.
 
 ## Automatic publishing does not mean automatic acceptance
 

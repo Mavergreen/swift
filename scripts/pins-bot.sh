@@ -10,9 +10,9 @@
 #          moved   exit 0, printing them, when pins.env's source pin lines (LLVM_SHA, SWIFT_SHA, CMARK_SHA,
 #                  *_TARBALL_SHA256, LINUX_SEED_SHA256) differ from those of the commit where this branch left <base-ref>; else 1;
 #                  2 when git cannot tell (no merge base, a failed diff), never 1.
-#          values  prints the three tarball pins and the Linux seed's as KEY=SHA256, one line, four words; refuses one that is not
+#          values  prints the three tarball pins and the two seeds' as KEY=SHA256, one line, five words; refuses one that is not
 #                  64 hex digits.
-#          apply   writes those four pins into pins.env and nothing else; refuses another key, a value that is
+#          apply   writes those five pins into pins.env and nothing else; refuses another key, a value that is
 #                  not 64 hex digits, or a key given twice, before writing anything; prints "changed" or
 #                  "unchanged".
 #          fill    the pins job's whole decision: exit 0 printing nothing when no source pin moved (moved) or
@@ -23,7 +23,7 @@
 set -eu
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 PINS="$HERE/pins.env"
-KEYS="LLVM_TARBALL_SHA256 SWIFT_TARBALL_SHA256 CMARK_TARBALL_SHA256 LINUX_SEED_SHA256"
+KEYS="LLVM_TARBALL_SHA256 SWIFT_TARBALL_SHA256 CMARK_TARBALL_SHA256 LINUX_SEED_SHA256 DARWIN_SEED_PKG_SHA256"
 hex64() { case "$1" in *[!0-9a-f]*|'') return 1 ;; esac; [ "${#1}" -eq 64 ]; }
 case "${1:-}" in
   moved)
