@@ -13,7 +13,7 @@
 #   while its options and llvm-project's commit are the same, and removed and configured afresh, never in
 #   place, when either differs. A tarball pin that does not match fails before anything is
 #   configured, naming the pin to refresh. On a Linux host (a faked uname) the swift.org Linux seed's clang and
-#   clang++ compile (fetch-linux-seed.sh), the cmake on PATH configures and installs, and ldd reads lld's
+#   clang++ compile (fetch-linux-seed.sh), shipyard-cmake configures and installs (never a bare cmake), and ldd reads lld's
 #   libraries; mavericks mode there is refused before anything is fetched. On every host LLVMConfig.cmake's
 #   lit path is emptied. On every host an llvm-project where patch 0007 left no stable sort of a coroutine
 #   frame's allocas is refused before anything is configured.
@@ -90,7 +90,7 @@ fi
 [ ! -e llvm-build/CMakeFiles ] || echo "configured over a CMakeFiles" >> "$T/log"
 mkdir -p llvm-build; printf 'CMAKE_COMMAND:INTERNAL=%s\n' "$T/bin/shipyard-cmake" > llvm-build/CMakeCache.txt; : > llvm-build/build.ninja
 F
-# On Linux the cmake on PATH configures and installs; it records itself as cmake.
+# A bare cmake records itself as cmake, so a host that runs one instead of shipyard-cmake is seen.
 sed 's/echo "shipyard-cmake"/echo "cmake"/' "$T/bin/shipyard-cmake" > "$T/bin/cmake"
 printf '#!/bin/sh\nif [ -n "${FAKE_UNAME:-}" ] && [ "$1" = -s ]; then echo "$FAKE_UNAME"; else exec /usr/bin/uname "$@"; fi\n' > "$T/bin/uname"
 # ldd, Linux's reader of what lld loads; FAKE_LDD_PKG puts a pkgsrc library among them.
@@ -190,15 +190,15 @@ grep -qxF "source llvm-project $LLVM_REPO_URL $LLVM_SHA $LLVM_TARBALL_SHA256" "$
 [ ! -e "$LB/kept.o" ] || fail "moved: kept an llvm-build built from another commit's source"
 lacks moved "configured over"
 
-echo "-- linux (a Linux uname): the seed's clang, the cmake on PATH, ldd; no otool, no shipyard-cmake"
+echo "-- linux (a Linux uname): the seed's clang, shipyard-cmake, ldd; no otool, no bare cmake"
 (export FAKE_UNAME=Linux; run linux modern) || fail "the linux build failed: $(cat "$T/linux.out")"
 both linux
 has linux "fetch-linux-seed <T>/root/swift/work/linux-seed"
 has linux "  -DCMAKE_C_COMPILER=<T>/seed/usr/bin/clang"
 has linux "  -DCMAKE_CXX_COMPILER=<T>/seed/usr/bin/clang++"
 has linux "ldd llvm-build/bin/lld"
-has linux "cmake"
-lacks linux "shipyard-cmake"
+has linux "shipyard-cmake"
+if grep -qx cmake "$T/linux.log"; then fail "linux: ran a bare cmake, not shipyard-cmake"; fi
 lacks linux "otool"
 lacks linux "CMAKE_LIBTOOL"
 lacks linux "clang22n"

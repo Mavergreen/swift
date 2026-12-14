@@ -27,8 +27,8 @@
 #   SWIFT_INSTALLED_TOOLCHAIN, here always a prefix under this test's own dir, so whether this machine has
 #   /usr/local/mavergreen/swift-toolchain (OS X 10.9 does, as does a Mac with the pkg) changes nothing.
 #   The linux host (a faked Linux uname) builds with the swift.org Linux seed that fetch-linux-seed.sh prints:
-#   its clang and clang++ compile, its swiftc compiles the Swift half (HOSTTOOLS), the cmake on PATH
-#   configures, build-llvm.sh's TableGen, compiler patches 0001, 0003, 0004, 0005, 0006 and 0007 in its own checkout,
+#   its clang and clang++ compile, its swiftc compiles the Swift half (HOSTTOOLS), shipyard-cmake
+#   configures (never a bare cmake), build-llvm.sh's TableGen, compiler patches 0001, 0003, 0004, 0005, 0006 and 0007 in its own checkout,
 #   no Dispatch, pkg-config looked for (uuid-dev is required first), lld with --gc-sections, the seed clang's
 #   ld.lld pointed at the lld built in step 1 (and refused if the seed's clang cannot then link with it); it stages the
 #   prefix build.sh takes as SWIFT_HOST_TOOLCHAIN, with the seed's libswiftCore.so and its own dsymutil, and refuses a clang whose
@@ -131,7 +131,7 @@ case "\${FAKE_UNAME:-}: \$* " in
 esac
 b=""; for a in "\$@"; do if [ "\$b" = next ]; then mkdir -p "\$a" && : > "\$a/CMakeCache.txt"; b=""; elif [ "\$a" = -B ]; then b=next; fi; done
 F
-# On Linux the cmake on PATH configures; it records itself as cmake.
+# A bare cmake records itself as cmake, so a host that runs one instead of shipyard-cmake is seen.
 sed 's/echo "shipyard-cmake"/echo "cmake"/' "$T/bin/shipyard-cmake" > "$T/bin/cmake"
 # uname is the host's unless FAKE_UNAME names another kernel for -s.
 printf '#!/bin/sh\nif [ -n "${FAKE_UNAME:-}" ] && [ "$1" = -s ]; then echo "$FAKE_UNAME"; else exec /usr/bin/uname "$@"; fi\n' > "$T/bin/uname"
@@ -467,7 +467,7 @@ has audit "python3 <T>/repo/scripts/audit-imports.py <T>/w/swift-arm64/bin/swift
 if grep -q '^OK:' "$T/audit.out"; then fail "printed OK after the import audit failed: $(cat "$T/audit.out")"; fi
 unset FAKE_ARCH FAKE_PLATFORM FAKE_RPATH
 
-echo "-- linux (a Linux uname): the seed's clang, clang++ and swiftc, the cmake on PATH, 0006, no Dispatch, lld, the staged prefix"
+echo "-- linux (a Linux uname): the seed's clang, clang++ and swiftc, shipyard-cmake, 0006, no Dispatch, lld, the staged prefix"
 mkdir -p "$W/builtins-x86/lib/darwin"; echo rt > "$W/builtins-x86/lib/darwin/libclang_rt.osx.a"
 (export FAKE_UNAME=Linux; run linux modern --host linux) || fail "the linux build failed: $(cat "$T/linux.out")"
 has linux "fetch-linux-seed <T>/w/linux-seed"
@@ -480,8 +480,8 @@ for p in 0001-accept-10.9-sdk 0003-runtime-versions-macos-10.9 0004-escaping-clo
   has linux "patch swift-compiler-linux <T>/repo/patches/compiler/$p.patch"
 done
 lacks linux "0002-hosttools-rpath-loader-path.patch"
-has linux "cmake"
-lacks linux "shipyard-cmake"
+has linux "shipyard-cmake"
+if grep -qx cmake "$T/linux.log"; then fail "linux: ran a bare cmake, not shipyard-cmake"; fi
 for f in -DCMAKE_C_COMPILER=\<T\>/seed/usr/bin/clang -DCMAKE_CXX_COMPILER=\<T\>/seed/usr/bin/clang++ \
          -DCMAKE_Swift_COMPILER=\<T\>/seed/usr/bin/swiftc -DBOOTSTRAPPING_MODE=HOSTTOOLS \
          -DLLVM_DEFAULT_TARGET_TRIPLE=x86_64-apple-macosx10.9 -DLLVM_TARGETS_TO_BUILD=X86 \
