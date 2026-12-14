@@ -39,8 +39,10 @@ repo_tests() {
     && grep -qF 'if [ "$PUBLISH" = yes ]; then line="run this run publishes"; fi' "$T/sj" \
     || { echo "macos-tests-scope must scope on Linux, and always run when publishing"; return 1; }
   awk '$0 == "  vm-test-prebuilt:" { on = 1; next } /^  [a-z-]+:$/ { on = 0 } on' "$1" > "$T/gj"
-  awk '/install clang22\/mavericks-clang-22-native/ { c = NR } /^            sh scripts\/macos-tests.sh guest$/ { g = NR } END { exit !(c && g > c) }' "$T/gj" \
-    || { echo "the 10.9 guest must run its list with clang22 installed"; return 1; }
+  awk '/install clang22\/mavericks-clang-22-native/ { c = NR } /^            SHIPYARD_SCRIPTS="\$PWD\/.guest-shipyard" sh scripts\/macos-tests.sh guest$/ { g = NR } END { exit !(c && g > c) }' "$T/gj" \
+    || { echo "the 10.9 guest must run its list with clang22 installed and shipyard's scripts"; return 1; }
+  grep -qx '      - run: cp -R "$SHIPYARD_SCRIPTS" .guest-shipyard' "$T/gj" \
+    || { echo "the 10.9 guest's shipyard scripts must come from the job's own install"; return 1; }
   awk '$0 == "  collect:" { on = 1; next } /^  [a-z-]+:$/ { on = 0 } on' "$1" > "$T/colj"
   grep -q '^    needs: .*\btests, macos-tests-scope, macos-tests\]' "$T/colj" \
     && grep -qF "needs.tests.result == 'success' && needs.macos-tests-scope.result == 'success' && contains(fromJSON('[\"success\",\"skipped\"]'), needs.macos-tests.result)" "$T/colj" \
@@ -204,7 +206,9 @@ mutant "the Mac running the repo tests again" '/^  on-apple-silicon:$/,/^  [a-z]
 mutant "a tests job on macOS" '/^  tests:$/,/^  macos-tests-scope:$/ s/^    runs-on: ubuntu-latest$/    runs-on: macos-26/'
 mutant "macos-tests on every push" "/^  macos-tests:\$/,/^  [a-z]/ { /decision == 'run'/d; }"
 mutant "a scope that skips publishing runs" '/line="run this run publishes"/d'
-mutant "a guest without the list" '/^            sh scripts\/macos-tests.sh guest$/d'
+mutant "a guest without the list" '/^            SHIPYARD_SCRIPTS="\$PWD\/.guest-shipyard" sh scripts\/macos-tests.sh guest$/d'
+mutant "a guest list without shipyard" 's|^            SHIPYARD_SCRIPTS="\$PWD/.guest-shipyard" sh scripts/macos-tests.sh guest$|            sh scripts/macos-tests.sh guest|'
+mutant "a guest whose shipyard is never copied in" '/^      - run: cp -R "\$SHIPYARD_SCRIPTS" .guest-shipyard$/d'
 mutant "collect that ignores the tests" "s/ \&\& needs.tests.result == 'success'//"
 mutant "collect that ignores a failed macOS test" "s/contains(fromJSON('\[\"success\",\"skipped\"\]'), needs.macos-tests.result)/true/"
 mutant "a build skipped on a failed need" '/^    if: \${{ !cancelled() }}$/d'

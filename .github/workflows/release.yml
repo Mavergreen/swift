@@ -1278,6 +1278,11 @@ jobs:
           bundle_mode: prebuilt
           publish: 'false'
           prebuilt_artifact: swift-linux
+      # spec: scripts/macos-tests.sh guest -- build-llvm-mode and build-toolchain-host read shipyard's scripts through
+      #       msc.sh, and the guest holds only the workspace (run 49193444531 skipped both, "no shipyard")
+      - name: Install mavericks-shipyard, and copy its scripts into the workspace for the guest
+        uses: Mavergreen/shipyard/.github/actions/install@v1
+      - run: cp -R "$SHIPYARD_SCRIPTS" .guest-shipyard
       - name: Install the runtime pkg and gate the prebuilt self-test bundle, on Mac OS X 10.9
         id: vm
         uses: Mavergreen/mavericks-vm@v1
@@ -1316,7 +1321,7 @@ jobs:
             # platform: mavericks-clang-22 .35+ (components/clang22/version) has a preinstall that refuses without Longboat's 10.9 SDK installed as dev.mavergreen.longboat.sdk10-9, the name Longboat 20261129.1+ gives it by default.
             sudo /usr/local/mavergreen/bin/longboat sdk install 10.9
             install clang22/mavericks-clang-22-native-*.pkg
-            sh scripts/macos-tests.sh guest
+            SHIPYARD_SCRIPTS="$PWD/.guest-shipyard" sh scripts/macos-tests.sh guest
             # spec: tests/run-selftest.sh's --loads -- a bundle built elsewhere must load every libswift* from this runtime, or not be gated.
             # platform: Guard Malloc makes cancellation_handler_concurrent too slow for the 2-vCPU guest; real 10.9 covers it (INGREDIENTS.md on-target:cancellation-gmalloc).
             # platform: 10.9's sh (bash 3.2.53) has a set -e that does not stop for a failing ( ... && ... ) subshell.
