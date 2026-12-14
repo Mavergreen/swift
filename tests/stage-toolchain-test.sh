@@ -204,6 +204,7 @@ $want"
 ( cd "$T/out/$P" && find lib/swift -type f ) | while IFS= read -r f; do
   cmp -s "$T/out/$P/$f" "$T/out2/$P/$f" || fail "$f, staged from the toolchain's lib/swift, differs from the stdlib build's"
 done
+[ $? -eq 0 ] || exit 1
 cmp -s "$T/other.a" "$T/out2/$P/lib/clang/21/lib/darwin/libclang_rt.osx.a" || fail "--builtins did not name the staged archive"
 [ "$(cat "$T/out2/$P/bin/swift-frontend")" = "other bin/swift-frontend" ] || fail "--frontend did not name the staged frontend"
 [ "$(cat "$T/out2/$P/share/swift/diagnostics/en.db")" = "other share/swift/diagnostics/en.db" ] || fail "--frontend did not name the helper outputs"
@@ -266,6 +267,7 @@ done
   case "$f" in ./bin/swift-frontend|./bin/ld64.lld|./bin/clang|./bin/dsymutil|./share/swift/*|./lib/clang/*/include/*) continue ;; esac
   cmp -s "$T/out/$P/$f" "$T/xout/$X/$f" || fail "cross $f differs from the native payload's"
 done
+[ $? -eq 0 ] || exit 1
 [ "$(readlink "$T/xout/$X/lib/swift/clang")" = ../clang/21 ] || fail "cross lib/swift/clang is not a link to ../clang/21"
 [ "$(readlink "$T/xout/$X/bin/clang++")" = clang ] || fail "cross bin/clang++ is not a link to clang"
 [ -x "$T/xout/$X/bin/swiftc" ] || fail "cross swiftc not executable"
