@@ -6,8 +6,9 @@
 #   ___recaulk_resolve), by symbol, never the rest. On a fixture shaped like Recaulk's (fwd-N.o forwarders,
 #   their bodies, the resolver, an unasked-for API), it must pick exactly the closure, list every global it
 #   defines for -unexported_symbols_list, write the same bytes whatever the members' order in the input,
-#   and refuse a name no member defines or a member that defines an API nobody asked for. Every global a
-#   picked member defines is a named API or ___recaulk_-prefixed (Recaulk prefixes its incidental globals,
+#   and refuse a name no member defines, a member that defines an API nobody asked for or needs, and a
+#   global two members taken both define. Every global a picked member defines is a named API, one a
+#   picked member needs, or ___recaulk_-prefixed (Recaulk prefixes its incidental globals,
 #   clang's block helpers among them, since 20261108.3), so a stray global is refused even when the retired
 #   RECAULK_ALSO_HIDE is set; the one exception is an image-local shadow that Recaulk's
 #   image-local-shadows.txt lists for that member, and only when the caller expects exactly the (member,
@@ -145,6 +146,20 @@ for _b in 'shadow-q.o _q_create' 'shadow-q.o _q_create ' 'shadow-q.o _q_create	'
        recaulk_subset "$T/q.a" "$T/x.a" "$T/x.unx" _api_q ) 2> "$T/err"; then fail "accepted the list line '$_b', which has no reason"; fi
   grep -q 'not <member> <symbol> <reason>' "$T/err" || fail "did not name the malformed line '$_b': $(cat "$T/err")"
 done
+
+echo "-- a member that defines only what a taken member needs comes along: a back-fill's own back-fill dependency"
+# spec: Recaulk 20261214.1's continuous_time member, which clock_gettime's body lives in, needs
+#       mach_approximate_time, whose forwarder is a member of its own.
+o requested 'extern int dep_api(void); int api_req(void) { return dep_api(); }'
+o dep 'int dep_api(void) { return 1; }'
+o coll 'int api_coll(void) { return 2; } int dep_api(void) { return 3; }'
+( cd "$T" && ar rcs d.a requested.o dep.o && ar rcs dc.a requested.o coll.o dep.o ) || fail "cannot build d.a and dc.a"
+recaulk_subset "$T/d.a" "$T/d1.a" "$T/d1.unx" _api_req || fail "refused dep.o, which defines only what requested.o needs"
+[ "$(members "$T/d1.a")" = "dep.o requested.o " ] || fail "picked: $(members "$T/d1.a")"
+[ "$(tr '\n' ' ' < "$T/d1.unx")" = "_api_req _dep_api " ] || fail "unexported list: $(tr '\n' ' ' < "$T/d1.unx")"
+echo "-- refused: two members taken define one global"
+if recaulk_subset "$T/dc.a" "$T/x.a" "$T/x.unx" _api_req _api_coll 2> "$T/err"; then fail "took dep.o and coll.o, which both define _dep_api"; fi
+grep -q '_dep_api is defined by both coll.o and dep.o' "$T/err" || fail "did not name the colliding _dep_api: $(cat "$T/err")"
 
 echo "-- the members' order, and the unexported list's, are the C locale's, whatever the caller's"
 # platform: in a UTF-8 locale a modern macOS's sort puts rc-x_a.o before rc-x.o and _rcx_a before _rcx_B, as

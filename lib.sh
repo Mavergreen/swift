@@ -470,9 +470,11 @@ _sdk_stub_collect() {
 # archive defines (a forwarder's ___recaulk_impl_ body, ___recaulk_resolve), chosen by symbol and never by
 # member name, in member-name order so the archive's bytes do not depend on the input's order; and
 # <out.unexported>, every global those members define, one per line, sorted, for the link's
-# -unexported_symbols_list. Fails, naming them, when a <symbol> is defined by no member, or when the
-# members define a global that is neither a <symbol>, nor ___recaulk_-prefixed, nor a listed image-local
-# shadow: libswiftCore takes the APIs it names and nothing more, since the whole archive would bind weak
+# -unexported_symbols_list. Fails, naming them, when a <symbol> is defined by no member, when two members
+# taken define one global, or when the members define a global that is neither a <symbol>, nor one a member
+# taken needs (a back-fill whose body calls another, as Recaulk 20261214.1's continuous_time calls
+# mach_approximate_time, takes that one's forwarder, which defines just it), nor ___recaulk_-prefixed, nor a
+# listed image-local shadow: libswiftCore takes the APIs it names, and those they need, and nothing more, since the whole archive would bind weak
 # imports whose presence the runtime reads as "the OS has this" (os_signpost_enabled turns tracing on over
 # a NULL os_log_create on 10.9). Recaulk prefixes its incidental globals (clang's block helpers in
 # dispatch_modern, macports-legacy-support's best_fchdir in pthread_chdir), so any other global outside
@@ -518,7 +520,7 @@ recaulk_subset() {
       }
     }
     { np = split($1, p, ":"); m = p[np - 1]; ty = $(NF - 1); n = $NF
-      if (ty == "U") { und[m] = und[m] " " n } else if (ty ~ /^[A-Z]$/) { def[n] = m; glob[m] = glob[m] " " n } }
+      if (ty == "U") { und[m] = und[m] " " n } else if (ty ~ /^[A-Z]$/) { def[n] = m; defs[n] = defs[n] " " m; glob[m] = glob[m] " " n } }
     END {
       if (listbad) exit 1
       nw = split(want, w, " "); bad = 0; nq = 0
@@ -530,11 +532,14 @@ recaulk_subset() {
         nu = split(und[q[j]], u, " ")
         for (k = 1; k <= nu; k++) if ((u[k] in def) && !(u[k] in sys) && !(def[u[k]] in sel)) { sel[def[u[k]]] = 1; q[++nq] = def[u[k]] }
       }
+      for (m in sel) { nu = split(und[m], u, " "); for (k = 1; k <= nu; k++) if (!(u[k] in sys)) need[u[k]] = 1 }
       for (m in sel) {
         print m > members
         ng = split(glob[m], g, " ")
         for (k = 1; k <= ng; k++) {
-          ok = (g[k] ~ /^___recaulk_/); for (i = 1; i <= nw; i++) if (g[k] == w[i]) ok = 1
+          nd = split(defs[g[k]], d, " ")
+          for (i = 1; i <= nd; i++) if (d[i] != m && (d[i] in sel) && d[i] > m) { print "recaulk_subset: " g[k] " is defined by both " m " and " d[i] > "/dev/stderr"; bad = 1 }
+          ok = (g[k] ~ /^___recaulk_/) || (g[k] in need); for (i = 1; i <= nw; i++) if (g[k] == w[i]) ok = 1
           if (!ok && ((m " " g[k]) in shadow)) { ok = 1; carried[m ":" g[k]] = 1 }
           if (!ok) { print "recaulk_subset: " m " also defines " g[k] ", which is not asked for" > "/dev/stderr"; bad = 1 }
           print g[k] > globals
