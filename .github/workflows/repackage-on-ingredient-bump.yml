@@ -19,3 +19,6 @@ jobs:
     uses: Mavergreen/shipyard/.github/workflows/repackage-on-ingredient-bump.yml@v1
     with:
       own-upstream-paths: "pins.env:SWIFT_VERSION"
+      # spec: release.yml's version step -- a push to main publishes an untagged upstream's -mavericks.1
+      #       itself, so an ingredient bump before that release dispatches nothing to race it.
+      push-publishes-first-release: true
