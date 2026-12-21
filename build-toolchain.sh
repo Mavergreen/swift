@@ -409,8 +409,10 @@ grep -q 'any macOS SDK back to 10.9 is accepted' "$SC/lib/Driver/Driver.cpp" || 
 for f in lib/AST/Availability.cpp include/swift/AST/ASTContext.h lib/Serialization/Deserialization.cpp; do
   grep -q "Mavergreen: the 10.9 runtime is the pkgs'" "$SC/$f" || { echo "FAIL: compiler patch 0003 not applied ($f)"; exit 1; }
 done
-grep -q 'Mavergreen: the length of the string passed, which is empty when optimizing' "$SC/lib/IRGen/GenHeap.cpp" \
-  || { echo "FAIL: compiler patch 0004 not applied"; exit 1; }
+# Upstream's since 6.4.4 (swiftlang/swift 73f0ed4bacd6), Mavergreen's compiler patch 0004 before it: an optimized
+# escaping-closure check passes a filename length of 0, not the source path's, which no prefix map reaches.
+grep -q 'shouldOptimize ? 0 : loc.filename.size()' "$SC/lib/IRGen/GenHeap.cpp" \
+  || { echo "FAIL: this Swift's IRGen passes an optimized escaping-closure check its source path's length"; exit 1; }
 for f in lib/AST/Decl.cpp lib/Sema/TypeCheckExpr.cpp lib/Sema/TypeCheckDeclPrimary.cpp; do
   grep -q "Mavergreen: #isolation is the caller's" "$SC/$f" || { echo "FAIL: compiler patch 0005 not applied ($f)"; exit 1; }
 done

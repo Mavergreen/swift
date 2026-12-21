@@ -544,10 +544,6 @@ swift-frontend is modified: it is built with the patches in ./patches/compiler
         SwiftOnoneSupport, _Builtin_float) introduced at one, count as available
         from 10.9, while features that need the OS's own libobjc stay closed; at
         10.14.4 and later the compiler is upstream's.
-  0004  escaping-closure check's file name length — an optimized build passes
-        the runtime an empty file name, and now its length, 0, not that of the
-        source's full path, which put the build directory's length into the
-        binary.
   0005  #isolation default arguments are the caller's — a parameter defaulted
         to #isolation is evaluated at each call, in the caller's isolation, as
         upstream's #isolation macro is; the toolchains' compiler, built without

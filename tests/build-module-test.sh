@@ -17,7 +17,7 @@
 #   its warning shown and no dylib left; --flag must hand a word to the compile; --u must link an archive member nothing
 #   calls (an Objective-C provider's activation root, from a recaulk_subset pick), which --unexported's list hides, and
 #   lib.sh's recaulk_carried must pass that dylib and refuse one linked without either; and two build roots must give the same bytes (the prefix maps,
-#   and compiler patch 0004, without which an escaping-closure check carried the length of the source's path).
+#   and an optimized escaping-closure check passing a filename length of 0: upstream's since 6.4.4, compiler patch 0004 before).
 #   SKIPs (77) without SWIFT_HOST_TOOLCHAIN, a shipyard, or a host that can run that toolchain. Reads with
 #   OTOOL, NM and STRINGS, else otool, nm and strings, unless those are the Command Line Tools' stubs (OS X
 #   10.9 without them): then mavericks-clang-22's llvm-otool, llvm-nm and llvm-strings (CLANG22_PREFIX).
@@ -53,7 +53,7 @@ src() {  # src <root> -- lays out Tiny's two files and a .def under <root>/work
   mkdir -p "$1/work/src"
   printf '%s\n' '@available(SwiftStdlib 5.1, *)' 'public func tinyNew() -> Int { return 2 }' \
     'public func tiny() -> Int { return helper() + 1 }' > "$1/work/src/Tiny.swift"
-  # withoutActuallyEscaping: its escape check names the source file to the runtime (compiler patch 0004).
+  # withoutActuallyEscaping: its escape check names the source file to the runtime (filename length 0 when optimized).
   printf '%s\n' 'internal func helper() -> Int { return 41 }' \
     'public func tinyRun(_ f: () -> Int) -> Int { return withoutActuallyEscaping(f) { g in g() } }' > "$1/work/src/Helper.swift"
   printf '%s\n' '# comment' '' 'SwiftStdlib 9999:macOS 9999, iOS 9999' \
