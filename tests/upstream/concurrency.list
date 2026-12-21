@@ -132,6 +132,7 @@ include test/Concurrency/Runtime/mainactor.swift
 exclude test/Concurrency/Runtime/must_not_hop_withContinuation.swift -- REQUIRES: synchronization does not hold on 10.9
 exclude test/Concurrency/Runtime/noncopyable_continuation.swift -- RUN merges the test's stderr into FileCheck's input
 exclude test/Concurrency/Runtime/nonisolated_inherits_isolation.swift -- REQUIRES: asserts does not hold on 10.9
+exclude test/Concurrency/Runtime/nonisolated_nonsending_actor_isolated_closure_returns_on_actor.swift -- REQUIRES: synchronization does not hold on 10.9
 include test/Concurrency/Runtime/nonisolated_nonsending_hop_to_executor_throws.swift
 exclude test/Concurrency/Runtime/objc_async.swift -- REQUIRES: rdar77934626 does not hold on 10.9
 exclude test/Concurrency/Runtime/protocol_resilience.swift -- RUN uses %target-build-swift-dylib
