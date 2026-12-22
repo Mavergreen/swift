@@ -1,0 +1,1 @@
+Built from Swift 6.4.4, whose compiler now passes an optimized escaping-closure check a zero file name length itself, so Mavergreen's patch for that is gone.
