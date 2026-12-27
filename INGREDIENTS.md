@@ -114,7 +114,7 @@ the members that define each name in `RECAULK_RUNTIME_SYMBOLS` and what they nee
 refuses a member that defines any other API, unless Recaulk lists it as an image-local shadow (below). A
 name those members need that OS X 10.9's libSystem defines (the 10.9 SDK's stubs say which) binds to
 libSystem unless a `RECAULK_*_SYMBOLS` names it: since 20261118.1 Recaulk's `socket_close` member shadows
-`close` and `dup2`, which its `os_system_version` member and legacy-support's `atcalls.c` call, and no dylib
+`close` and `dup2`, which its `os_system_version` member and legacy-support's `atfuncs.c` call, and no dylib
 here takes those shadows. The link hides every global they define (`-unexported_symbols_list`), so
 libswiftCore exports what it did before. Step 7 refuses a runtime that
 still imports a Recaulk-supplied API, does not define it, exports it or any `___recaulk_` name, or no
@@ -126,7 +126,7 @@ libswiftDarwin takes a subset of the same archive the same way, for `openat` (ma
 calls it, so on 10.9 it would be a strong import that fails to load. `build.sh` links `recaulk_subset`'s
 pick into libswiftDarwin and hides every global it defines, so the dylib exports what the overlay sources
 define and nothing of Recaulk's. Its members are Recaulk's forwarder and resolver and two files of
-macports-legacy-support, `atcalls.c` (under the APSL 2.0) and `pthread_chdir.c` (MIT). Every global they
+macports-legacy-support, `atfuncs.c` (ISC-style) and `pthread_chdir.c` (MIT). Every global they
 define is `openat` or `___recaulk_`-prefixed: since 20261108.3 Recaulk also prefixes the incidental globals
 it once left bare (clang's block helpers in its dispatch member, legacy-support's `best_fchdir`), so a stray
 global is a request to Recaulk. Step 7 checks libswiftDarwin as it does libswiftCore: `openat` defined in it,
@@ -155,19 +155,21 @@ non-external. Which libraries carry which:
   renames the three calls to `___recaulk_dispatch_get_global_queue`, `___recaulk_dispatch_queue_create` and
   `___recaulk_dispatch_resume`, which `RECAULK_DISPATCH_SYMBOLS` names, so the overlay takes those members.
 
-`atcalls.c` is Apple's code under the APSL 2.0, whose section 2.3 asks for the "source is available"
+Some of legacy-support's files are Apple's code under the APSL 2.0, whose section 2.3 asks for the "source is available"
 notice "in the code itself as well as in related documentation". Since 20261108.3 Recaulk compiles that
 notice into each Apple-derived member, as a string the linker may not dead-strip, and lists it in
 `share/recaulk/notices.tsv` (the same file as the release's `recaulk-notices.tsv`, verified with the pkg by
 the release's `SHA256SUMS`). Step 7 holds every dylib that links a Recaulk subset to it (`lib.sh`'s
 `recaulk_notices`): each member the subset links that the tsv lists under the APSL must still have its
-notice in the dylib's strings after our link, and in `NOTICE`, whitespace aside. Today that is
-libswiftDarwin's `mp-atcalls.o`; libswiftCore links only Recaulk's own ISC code. A bump that pulls in
-another APSL member fails the build until `NOTICE` carries its notice too. The tsv lists only APSL
+notice in the dylib's strings after our link, and in `NOTICE`, whitespace aside. Today no
+dylib links one: legacy-support 1.6.0 replaced Apple's `atcalls.c`, which libswiftDarwin's `openat` came
+from, with its own `atfuncs.c`; the toolchains' whole archive still holds `mp-utimensat.o`. A bump that pulls in
+an APSL member fails the build until `NOTICE` carries its notice too. The tsv lists only APSL
 members, so a linked MacPorts `mp-*` member with no row fails too, unless `build.sh`'s
 `RECAULK_NOTICES_REVIEWED` names it: someone read its source's licence and `NOTICE` carries it
-(`tests/notice-test.sh` holds `NOTICE` to each name). Today that is `mp-pthread_chdir.o`, under
-legacy-support's MIT LICENSE, and libswift_Concurrency's `mp-time.o` (below), under its own ISC-style grant. An Apple-derived member Recaulk forgot to list cannot pass silently.
+(`tests/notice-test.sh` holds `NOTICE` to each name). Today that is libswiftDarwin's
+`mp-atfuncs.o`, under its own ISC-style grant, and `mp-pthread_chdir.o`, under legacy-support's MIT LICENSE,
+and libswift_Concurrency's `mp-time.o` (below), under its own ISC-style grant. An Apple-derived member Recaulk forgot to list cannot pass silently.
 
 libswift_Concurrency takes a third subset, `RECAULK_CONCURRENCY_SYMBOLS`: `voucher_copy` and `voucher_adopt`,
 which it imports strongly, so without them it does not load on 10.9; `qos_class_self`, `clock_gettime`,

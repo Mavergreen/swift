@@ -6,14 +6,14 @@
 #   patches/compiler (Apache-2.0 section 4(b)) with each of its patches by number, the Darwin and ObjectiveC overlays'
 #   sources, and each of Recaulk's members build.sh links statically. Three of those (libswiftDarwin's
 #   openat, libswift_Concurrency's clock_gettime) are MacPorts legacy-support's sources, which keep their
-#   own licences: atcalls.c's APSL 2.0 asks for its notices, its licence text and where its source is;
+#   own licences: atfuncs.c's header is its own grant (ISC-style), as time.c's is;
 #   pthread_chdir.c's header is no grant, so NOTICE carries legacy-support's LICENSE (MIT for the
 #   MacPorts community's files) as its grant; time.c's header is its own grant (ISC-style), which asks
 #   for its copyright notices and itself in every copy.
 #   Each MacPorts member build.sh's RECAULK_NOTICES_REVIEWED vouches for (one Recaulk's notices list has
 #   no row for, since it is not APSL) must have its source named here. The toolchain pkgs ship
-#   librecaulk.a whole (lib/recaulk), so NOTICE also carries the notices of its other APSL members
-#   (mp-fdopendir.o, mp-statxx.o, mp-utimensat.o) and utimensat.c's header, and names the source of each
+#   librecaulk.a whole (lib/recaulk), so NOTICE also carries the notice of its APSL member
+#   (mp-utimensat.o), utimensat.c's header and the APSL 2.0's text, and names the source of each
 #   member build.sh's RECAULK_ARCHIVE_REVIEWED vouches for.
 #   A patch or a member added without its NOTICE entry once shipped unnamed.
 set -eu
@@ -51,22 +51,13 @@ grep -q "libswiftDarwin" "$N" && grep -q "swift-6.2" "$N" || fail "NOTICE does n
 grep -q "libswiftObjectiveC" "$N" && grep -q "swift-5.4" "$N" || fail "NOTICE does not name libswiftObjectiveC's swift-5.4 source"
 
 echo "-- MacPorts legacy-support's sources in libswiftDarwin, with their notices"
-grep -q "src/atcalls.c" "$N" || fail "NOTICE does not name MacPorts' atcalls.c"
-grep -q "Copyright (c) 2013-2015 Apple Inc. All rights reserved." "$N" || fail "NOTICE lacks atcalls.c's Apple copyright"
-grep -q "Copyright (C) 2023 raf <raf@raf.org>" "$N" || fail "NOTICE lacks atcalls.c's second copyright"
-grep -q "https://github.com/macports/macports-legacy-support" "$N" || fail "NOTICE does not say where atcalls.c's source is (APSL 2.0 section 2.3)"
+grep -q "src/atfuncs.c, and src/atfuncs.h" "$N" || fail "NOTICE does not name MacPorts' atfuncs.c and atfuncs.h"
+grep -q "Copyright (c) 2026 Frederick H. G. Wright II <fw@fwright.net>" "$N" || fail "NOTICE lacks atfuncs.c's copyright"
+! grep -q "atcalls" "$N" || fail "NOTICE names atcalls, which legacy-support 1.6.0 no longer has"
+grep -q "https://github.com/macports/macports-legacy-support" "$N" || fail "NOTICE does not say where MacPorts' sources are (APSL 2.0 section 2.3)"
 grep -q "^APPLE PUBLIC SOURCE LICENSE$" "$N" && grep -q "^Version 2.0 - August 6, 2003$" "$N" \
   || fail "NOTICE does not carry the APSL 2.0's text"
-# Recaulk's notices.tsv row for mp-atcalls.o: its notice, which libswiftDarwin also carries in its code,
-# names atcalls.h too and the commit-pinned sources. build.sh's step 7 holds NOTICE to the tsv's very
-# text (lib.sh's recaulk_notices); this keeps the hand-edited lines from going missing between builds.
 NF="$(tr -s ' \t\n' '   ' < "$N")"
-LS="https://github.com/macports/macports-legacy-support/blob/f89c155cbc2ca8714e4ada66c11b222353e8d87a/src"
-for t in "Recaulk member mp-atcalls.o is object code compiled from src/atcalls.c of MacPorts legacy-support" \
-         "contains Covered Code from src/atcalls.c, src/atcalls.h" "$LS/atcalls.c and $LS/atcalls.h." \
-         "This chunk of header was refactored from the above Apple-supplied file, atcalls.c."; do
-  case "$NF" in *"$t"*) ;; *) fail "NOTICE lacks Recaulk's atcalls notice text: $t" ;; esac
-done
 grep -q "src/pthread_chdir.c" "$N" || fail "NOTICE does not name MacPorts' pthread_chdir.c"
 grep -q "Copyright (c) 2025 Frederick H. G. Wright II <fw@fwright.net>" "$N" || fail "NOTICE lacks pthread_chdir.c's copyright"
 grep -q "Copyright (c) 2018-2025 Chris Jones, Michael Dickens" "$N" && grep -q "are under the MIT License" "$N" \
@@ -79,8 +70,8 @@ grep -q "libswift_Concurrency" "$N" || fail "NOTICE does not name libswift_Concu
 grep -q "Copyright (c) 2018 Chris Jones <jonesc@macports.org>" "$N" || fail "NOTICE lacks time.c's first copyright"
 [ "$(grep -c "Copyright (c) 2025 Frederick H. G. Wright II <fw@fwright.net>" "$N")" -ge 2 ] \
   || fail "NOTICE lacks time.c's second copyright (it appears once, for pthread_chdir.c)"
-[ "$(grep -c "copyright notice and this permission notice appear in all copies." "$N")" -ge 2 ] \
-  || fail "NOTICE lacks time.c's own grant (its permission text appears once, for Recaulk)"
+[ "$(grep -c "copyright notice and this permission notice appear in all copies." "$N")" -ge 3 ] \
+  || fail "NOTICE lacks atfuncs.c's or time.c's own grant (its permission text appears fewer than three times, Recaulk's included)"
 
 echo "-- each MacPorts member build.sh's RECAULK_NOTICES_REVIEWED vouches for has its source named in NOTICE"
 # Recaulk's notices list has rows only for APSL members; step 7 accepts a linked mp-* member without one
@@ -95,12 +86,8 @@ done
 echo "-- the toolchains' whole librecaulk.a: its APSL members' notices, and each other MacPorts source named"
 grep -q "lib/recaulk/librecaulk.a" "$N" && grep -q "lib/recaulk/notices.tsv" "$N" \
   || fail "NOTICE does not name the toolchains' lib/recaulk/librecaulk.a and its notices.tsv"
-for m in fdopendir statxx utimensat; do
-  c="src/atcalls.h (Copyright (c) 2013-2015 Apple Inc. All rights reserved.)"
-  [ "$m" = utimensat ] && c="src/utimensat.c (Copyright (c) 2006, 2017 Apple Computer, Inc. All rights reserved.)"
-  t="Recaulk member mp-$m.o is object code compiled from src/$m.c of MacPorts legacy-support and contains Covered Code from $c. Source Code of the Covered Code is available under the terms of the Apple Public Source License Version 2.0 (https://opensource.apple.com/apsl/) at"
-  case "$NF" in *"$t"*) ;; *) fail "NOTICE lacks Recaulk's notice for mp-$m.o: $t" ;; esac
-done
+t="Recaulk member mp-utimensat.o is object code compiled from src/utimensat.c of MacPorts legacy-support and contains Covered Code from src/utimensat.c (Copyright (c) 2006, 2017 Apple Computer, Inc. All rights reserved.). Source Code of the Covered Code is available under the terms of the Apple Public Source License Version 2.0 (https://opensource.apple.com/apsl/) at"
+case "$NF" in *"$t"*) ;; *) fail "NOTICE lacks Recaulk's notice for mp-utimensat.o: $t" ;; esac
 grep -q "NOTICE: This file was modified in September 2020" "$N" || fail "NOTICE lacks utimensat.c's modification notice"
 REVA="$(sed -n 's/^RECAULK_ARCHIVE_REVIEWED="\([^"]*\)"$/\1/p' "$REPO/build.sh")"
 [ -n "$REVA" ] || fail "read no RECAULK_ARCHIVE_REVIEWED from build.sh"

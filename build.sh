@@ -172,7 +172,7 @@ CXX_LIBCXX="-nostdinc++ -isystem $CXXINC -ffile-prefix-map=$CXXINC=/mavergreen-l
 RECAULK_RUNTIME_SYMBOLS="_os_system_version_get_current_version _objc_readClassPair _fma _fmal _truncl"
 # spec: INGREDIENTS.md "Recaulk" -- what a subset's members need that OS X 10.9's libSystem defines binds to
 #       libSystem, as it always has, unless a RECAULK_*_SYMBOLS asks for it: Recaulk's socket_close shadows close
-#       and dup2, which its os_system_version and atcalls members call, and none of the dylibs takes it. The
+#       and dup2, which its os_system_version and atfuncs members call, and none of the dylibs takes it. The
 #       10.9 SDK's own stubs say what libSystem defines (lib.sh's sdk109_stubs, sdk_stub_exports).
 SDK109="$(sdk109_stubs)" || { echo "FAIL: could not fetch the 10.9 SDK's stubs"; exit 1; }
 RECAULK_SYSTEM_EXPORTS="$ROOT/libsystem-10.9.exports"; rm -f "$RECAULK_SYSTEM_EXPORTS"
@@ -394,8 +394,8 @@ OVS="$ROOT/overlays/src"; OVW="$ROOT/overlays/work"
 SDK_OVERLAYS="$(MAVERICKS_SDK_SETTINGS_JSON=1 sh "$SHIPYARD/fetch_sdk.sh")" || { echo "FAIL: could not fetch the 10.9 SDK"; exit 1; }
 # spec: INGREDIENTS.md "Recaulk" -- libswiftDarwin compiles LibcOverlayShims.h's _swift_stdlib_openat, which
 #       calls openat (macOS 10.10), so a strong import that fails to load on 10.9: Recaulk's, linked and
-#       hidden, as libswiftCore takes its own. Its members are macports-legacy-support's atcalls.c (under
-#       the APSL) and pthread_chdir.c (MIT), beside Recaulk's forwarder and resolver.
+#       hidden, as libswiftCore takes its own. Its members are macports-legacy-support's atfuncs.c
+#       (ISC-style) and pthread_chdir.c (MIT), beside Recaulk's forwarder and resolver.
 RECAULK_DARWIN_SYMBOLS="_openat"
 RECAULK_DARWIN_A="$ROOT/recaulk-darwin.a"; RECAULK_DARWIN_UNX="$ROOT/recaulk-darwin.unexported"
 # shellcheck disable=SC2086  # space-free symbol names
@@ -746,9 +746,10 @@ done
 #       (lib.sh's recaulk_notices).
 #       The tsv lists only APSL members, so a linked MacPorts mp-* member without a row passes only when
 #       named here, its licence read and carried in NOTICE: pthread_chdir.c is under legacy-support's MIT
-#       LICENSE, and time.c (Concurrency's clock_gettime) under its own ISC-style grant
+#       LICENSE, and atfuncs.c (Darwin's openat) and time.c (Concurrency's clock_gettime) each under its
+#       own ISC-style grant
 #       (tests/notice-test.sh holds NOTICE to each name).
-RECAULK_NOTICES_REVIEWED="mp-pthread_chdir.o mp-time.o"
+RECAULK_NOTICES_REVIEWED="mp-atfuncs.o mp-pthread_chdir.o mp-time.o"
 # recaulk_notices_in <dylib> <subset.a>
 recaulk_notices_in() {
   _rni="$(AR="$X/llvm-ar"; recaulk_notices "$RECAULK_PREFIX/share/recaulk/notices.tsv" "$2" "$1" "$HERE/NOTICE")" \
@@ -764,7 +765,7 @@ recaulk_notices_in "$FOUNDATION" "$RECAULK_FOUNDATION_A"
 #       (stage-toolchain.sh's lib/recaulk), so NOTICE carries the notice of every APSL member in it (the
 #       archive's strings hold each one), and every other MacPorts member is named here, its source's
 #       licence read and carried in NOTICE (tests/notice-test.sh holds NOTICE to each name).
-RECAULK_ARCHIVE_REVIEWED="mp-clonefile.o mp-dirfuncs_compat.o mp-fmemopen.o mp-fsgetpath.o mp-getentropy.o mp-memstream.o mp-os_unfair_lock.o mp-pthread_chdir.o mp-pthread_get_stacksize_np.o mp-sysconf.o mp-time.o"
+RECAULK_ARCHIVE_REVIEWED="mp-arc4random.o mp-atfuncs.o mp-clonefile.o mp-dirfuncs_compat.o mp-fdopendir.o mp-fmemopen.o mp-fsgetpath.o mp-getentropy.o mp-memstream.o mp-os_unfair_lock.o mp-pthread_chdir.o mp-pthread_get_stacksize_np.o mp-readpassphrase.o mp-statxx.o mp-sysconf.o mp-time.o mp-timingsafe_bcmp.o"
 _rna="$(AR="$X/llvm-ar"; RECAULK_NOTICES_REVIEWED="$RECAULK_ARCHIVE_REVIEWED"
   recaulk_notices "$RECAULK_PREFIX/share/recaulk/notices.tsv" "$RECAULK_PREFIX/lib/librecaulk.a" "$RECAULK_PREFIX/lib/librecaulk.a" "$HERE/NOTICE")" \
   || { echo "FAIL: NOTICE lacks the notice of an APSL member of librecaulk.a, which the toolchain pkgs ship, or a MacPorts member is unreviewed (named above)"; exit 1; }

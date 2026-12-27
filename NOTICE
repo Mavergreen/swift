@@ -191,54 +191,21 @@ builds from two sources of MacPorts' legacy-support library
 (https://github.com/macports/macports-legacy-support, the commit Recaulk's
 components/macports-legacy-support/version pins). They keep their own licenses:
 
-  src/atcalls.c, and src/atcalls.h, which MacPorts refactored out of it, under
-  the Apple Public Source License 2.0, whose full text ends this file. Recaulk's
-  notice for the member built from them (its notices.tsv), which libswiftDarwin
-  also carries in its code, as section 2.3 of that license asks:
+  src/atfuncs.c, and src/atfuncs.h, which it includes, under this license, their header:
 
-    Recaulk member mp-atcalls.o is object code compiled from src/atcalls.c of
-    MacPorts legacy-support and contains Covered Code from src/atcalls.c,
-    src/atcalls.h (Copyright (c) 2013-2015 Apple Inc. All rights reserved.).
-    Source Code of the Covered Code is available under the terms of the Apple
-    Public Source License Version 2.0 (https://opensource.apple.com/apsl/) at
-    https://github.com/macports/macports-legacy-support/blob/f89c155cbc2ca8714e4ada66c11b222353e8d87a/src/atcalls.c
-    and
-    https://github.com/macports/macports-legacy-support/blob/f89c155cbc2ca8714e4ada66c11b222353e8d87a/src/atcalls.h.
-    Recaulk's own source, which builds this member, is with each Recaulk release
-    at https://github.com/Mavergreen/recaulk/releases
+    Copyright (c) 2026 Frederick H. G. Wright II <fw@fwright.net>
 
-  The notices of src/atcalls.c:
+    Permission to use, copy, modify, and distribute this software for any
+    purpose with or without fee is hereby granted, provided that the above
+    copyright notice and this permission notice appear in all copies.
 
-    Copyright (c) 2013-2015 Apple Inc. All rights reserved.
-    Copyright (C) 2023 raf <raf@raf.org>
-
-    This file contains Original Code and/or Modifications of Original Code
-    as defined in and that are subject to the Apple Public Source License
-    Version 2.0 (the 'License'). You may not use this file except in
-    compliance with the License. Please obtain a copy of the License at
-    http://www.opensource.apple.com/apsl/ and read it before using this
-    file.
-
-    The Original Code and all software distributed under the License are
-    distributed on an 'AS IS' basis, WITHOUT WARRANTY OF ANY KIND, EITHER
-    EXPRESS OR IMPLIED, AND APPLE HEREBY DISCLAIMS ALL SUCH WARRANTIES,
-    INCLUDING WITHOUT LIMITATION, ANY WARRANTIES OF MERCHANTABILITY,
-    FITNESS FOR A PARTICULAR PURPOSE, QUIET ENJOYMENT OR NON-INFRINGEMENT.
-    Please see the License for the specific language governing rights and
-    limitations under the License.
-
-    NOTICE: This file was modified in November 2018 to allow
-    for use as a supporting file for MacPorts legacy support library. This notice
-    is included in support of clause 2.2 (b) of the Apple Public License,
-    Version 2.0.
-
-  src/atcalls.h carries the same copyright and license header, and:
-
-    NOTICE: This chunk of header was refactored from the above Apple-supplied
-    file, atcalls.c.  The relevant part of that header was moved here for use
-    as a supporting file for MacPorts legacy support library. This notice
-    is included in support of clause 2.2 (b) of the Apple Public License,
-    Version 2.0.
+    THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+    WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+    MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+    ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+    WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+    ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
   src/pthread_chdir.c is a file of the MacPorts community's project, and the grant that covers it is
   legacy-support's top-level LICENSE (reproduced verbatim after the file's own header). The header
@@ -259,7 +226,7 @@ components/macports-legacy-support/version pins). They keep their own licenses:
     SUCH DAMAGE.
 
   The LICENSE of macports-legacy-support, the grant for pthread_chdir.c (from the pinned tarball,
-  sha256 37c8483a..., commit f89c155c):
+  sha256 38d2ff79..., commit 6772b312):
 
     Various.
 
@@ -363,37 +330,17 @@ Recaulk's license. Recaulk builds
 its mp-*.o members from MacPorts' legacy-support library (the same commit as
 above), whose sources keep their own licenses:
 
-  Under the Apple Public Source License 2.0 (its full text ends this file): mp-atcalls.o
-  (src/atcalls.c and src/atcalls.h, notices above), mp-fdopendir.o and mp-statxx.o
-  (which contain Covered Code from src/atcalls.h, notices above), and mp-utimensat.o
-  (src/utimensat.c). Recaulk's notices for them (notices.tsv), which each member also
-  carries in its code, as section 2.3 of that license asks, and so does every program
-  that links the member:
-
-    Recaulk member mp-fdopendir.o is object code compiled from src/fdopendir.c of
-    MacPorts legacy-support and contains Covered Code from src/atcalls.h (Copyright (c)
-    2013-2015 Apple Inc. All rights reserved.). Source Code of the Covered Code is
-    available under the terms of the Apple Public Source License Version 2.0
-    (https://opensource.apple.com/apsl/) at
-    https://github.com/macports/macports-legacy-support/blob/f89c155cbc2ca8714e4ada66c11b222353e8d87a/src/atcalls.h.
-    Recaulk's own source, which builds this member, is with each Recaulk release at
-    https://github.com/Mavergreen/recaulk/releases
-
-    Recaulk member mp-statxx.o is object code compiled from src/statxx.c of MacPorts
-    legacy-support and contains Covered Code from src/atcalls.h (Copyright (c)
-    2013-2015 Apple Inc. All rights reserved.). Source Code of the Covered Code is
-    available under the terms of the Apple Public Source License Version 2.0
-    (https://opensource.apple.com/apsl/) at
-    https://github.com/macports/macports-legacy-support/blob/f89c155cbc2ca8714e4ada66c11b222353e8d87a/src/atcalls.h.
-    Recaulk's own source, which builds this member, is with each Recaulk release at
-    https://github.com/Mavergreen/recaulk/releases
+  Under the Apple Public Source License 2.0 (its full text ends this file):
+  mp-utimensat.o (src/utimensat.c). Recaulk's notice for it (notices.tsv), which the
+  member also carries in its code, as section 2.3 of that license asks, and so does
+  every program that links the member:
 
     Recaulk member mp-utimensat.o is object code compiled from src/utimensat.c of
     MacPorts legacy-support and contains Covered Code from src/utimensat.c (Copyright
     (c) 2006, 2017 Apple Computer, Inc. All rights reserved.). Source Code of the
     Covered Code is available under the terms of the Apple Public Source License
     Version 2.0 (https://opensource.apple.com/apsl/) at
-    https://github.com/macports/macports-legacy-support/blob/f89c155cbc2ca8714e4ada66c11b222353e8d87a/src/utimensat.c.
+    https://github.com/macports/macports-legacy-support/blob/6772b312cb20287b4d97e029bf4e0b636e9c2465/src/utimensat.c.
     Recaulk's own source, which builds this member, is with each Recaulk release at
     https://github.com/Mavergreen/recaulk/releases
 
@@ -422,15 +369,23 @@ above), whose sources keep their own licenses:
     Version 2.0.
 
   Under the ISC-style grant time.c carries (above), each with its own copyright
-  lines, the same permission notice and disclaimer: src/clonefile.c and
-  src/statxx.c (Copyright (c) 2025 Frederick H. G. Wright II <fw@fwright.net>),
-  src/dirfuncs_compat.c (Copyright (c) 2024 Frederick H. G. Wright II
-  <fw@fwright.net>), src/fdopendir.c (Copyright (c) 2019; Copyright (C) 2023 raf
-  <raf@raf.org>, Tavian Barnes <tavianator@tavianator.com>), src/fsgetpath.c
-  (Copyright (c) 2019, from an example posted in Apple Developer Support,
+  lines, the same permission notice and disclaimer: src/arc4random.c (Copyright (c)
+  1996, David Mazieres <dm@uun.org>; Copyright (c) 2008, Damien Miller
+  <djm@openbsd.org>; Copyright (c) 2013, Markus Friedl <markus@openbsd.org>;
+  Copyright (c) 2014, Theo de Raadt <deraadt@openbsd.org>; Copyright (c) 2015, Sudhi
+  Herle <sudhi@herle.net>; Copyright (c) 2026 Frederick H. G. Wright II
+  <fw@fwright.net>), src/clonefile.c (Copyright (c) 2025 Frederick H. G. Wright II
+  <fw@fwright.net>), src/atfuncs.c (above), src/readpassphrase.c, src/statxx.c and
+  src/timingsafe_bcmp.c (Copyright (c) 2026 Frederick H. G. Wright II
+  <fw@fwright.net>), src/dirfuncs_compat.c (Copyright (c) 2024 Frederick H. G. Wright
+  II <fw@fwright.net>), src/fdopendir.c (Copyright (c) 2019; Copyright (C) 2023 raf
+  <raf@raf.org>, Tavian Barnes <tavianator@tavianator.com>; Copyright (c) 2026
+  Frederick H. G. Wright II <fw@fwright.net>), src/fsgetpath.c (Copyright (c) 2026,
+  from an example posted in Apple Developer Support,
   https://forums.developer.apple.com/thread/103162), src/getentropy.c (Copyright (c)
-  2021), src/os_unfair_lock.c and src/sysconf.c (Copyright (c) 2025), and
-  src/time.c (above). The permission notice and disclaimer, as each file has them:
+  2021), src/os_unfair_lock.c (Copyright (c) 2025), src/sysconf.c (Copyright (c)
+  2026), and src/time.c (above). The permission notice and disclaimer, as each file
+  has them:
 
     Permission to use, copy, modify, and distribute this software for any
     purpose with or without fee is hereby granted, provided that the above
@@ -496,10 +451,9 @@ above), whose sources keep their own licenses:
   (above).
 
 A program built with these toolchains that links an APSL member (one that itself declares and calls
-openat or another *at call, fdopendir, fstatat, utimensat or futimens, say) carries
-that member's notice in its binary, and its author should repeat that notice in the
-program's documentation; lib/recaulk/notices.tsv lists those members and their
-notices.
+utimensat or futimens, say) carries that member's notice in its binary, and its
+author should repeat that notice in the program's documentation;
+lib/recaulk/notices.tsv lists those members and their notices.
 
 Build configuration (threading package = pthreads, deployment target = 10.9,
 availability flag) is recorded in MANIFEST and build.sh.
@@ -565,7 +519,7 @@ package's. Both toolchain packages also carry bin/clang.cfg and
 bin/clang++.cfg, this repo's defaults for their clang.
 
 
-=== The Apple Public Source License, Version 2.0 (src/atcalls.c, src/atcalls.h and src/utimensat.c above) ===
+=== The Apple Public Source License, Version 2.0 (src/utimensat.c above) ===
 
 APPLE PUBLIC SOURCE LICENSE
 Version 2.0 - August 6, 2003
