@@ -487,7 +487,7 @@ _sdk_stub_collect() {
 # shadow is taken; naming no file, it is an error. A file RECAULK_SYSTEM_EXPORTS names (sdk_stub_exports of 10.9's
 # libSystem) lists what the OS defines itself: a member's need for one of those names, unless a <symbol>,
 # binds to libSystem at the link, so it picks no member (Recaulk's socket_close defines close and dup2,
-# which its os_system_version and macports-legacy-support's atcalls call). A <symbol> is always Recaulk's,
+# which its os_system_version and macports-legacy-support's atfuncs call). A <symbol> is always Recaulk's,
 # the OS's or not (fma, fmal, truncl), and every member picked is still held to the rule above.
 # ${NM:-nm} reads the archive (-A), ${AR:-ar} extracts and writes it.
 recaulk_subset() {
