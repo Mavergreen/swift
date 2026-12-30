@@ -11,12 +11,12 @@
 #   installs libcxx22 and the previous release's runtime and native toolchain pkgs, then this run's over them, holds
 #   both receipts to the run's version, runs `mavergreen check`, builds the self-test bundle there with the installed
 #   swiftc, upstream's tests in it from swift-cross's selftest-support/ (which build-cross uploads), installs
-#   Longboat's latest release and mavericks-clang-22 (whose pkg requires Longboat) before that build, runs the
+#   Longboat, the 10.9 SDK, llvm22 and mavericks-clang-22 before that build, runs the
 #   bundle's --loads and then its gate, and then the native toolchain smoke, a SKIP of which fails. bundle_mode is
 #   checked first, and the publishing upgrade gate always uses compile mode. For the additional prebuilt gate, the action downloads
 #   the artifact its caller names (a runtime pkg and the bundle built beside it, the same run's); the guest installs
 #   libcxx22 and that runtime pkg alone, holds its receipt, checks the install, launches the runtime's updater once
-#   (dyld must bind every import), installs Longboat, its 10.9 SDK and clang22 (FileCheck), and runs the bundle's
+#   (dyld must bind every import), installs Longboat, its 10.9 SDK, llvm22 and clang22 (FileCheck), and runs the bundle's
 #   --loads and then, only if that passed, its --gate: no compile in the guest, no toolchain, no smoke. The build
 #   job runs no Rosetta smoke. Each gate's failure fails its step, and each skips Guard Malloc for
 #   cancellation_handler_concurrent's pair alone. Each check is run against a file mutated to break it, and must refuse it.
@@ -66,6 +66,7 @@ check() {
   : > "$T/cdl"; : > "$T/pdl"
   for f in "$T"/step.*; do
     if grep -qx "        if: inputs.bundle_mode == 'compile'" "$f"; then m=compile; elif grep -qx "        if: inputs.bundle_mode == 'prebuilt'" "$f"; then m=prebuilt; else m=both; fi
+    if grep -qF 'Mavergreen/llvm-22' "$f" && grep -q '^        if:' "$f"; then echo "the llvm22 fetch must run in both modes"; return 1; fi
     if grep -q 'actions/download-artifact@\|gh release download "\$prev"' "$f"; then
       case "$m" in compile) cat "$f" >> "$T/cdl" ;; prebuilt) cat "$f" >> "$T/pdl" ;; *) echo "a download runs in both modes: $(head -1 "$f")"; return 1 ;; esac; fi
   done
@@ -86,16 +87,21 @@ check() {
   grep -q 'gh release download "\$lb" -R Mavergreen/longboat -p "longboat-\$lb.pkg" -p SHA256SUMS' "$T/act" \
     && grep -q 'grep " longboat-\$lb.pkg\\\$" SHA256SUMS | sha256sum -c -' "$T/act" \
     || { echo "the vm-test action does not fetch and verify Longboat"; return 1; }
+  grep -qF 'components/llvm22/version?ref=$v' "$T/act" &&
+    grep -qF 'gh release download "$llvm" -R Mavergreen/llvm-22 -p "llvm22-$llvm.pkg" -p SHA256SUMS' "$T/act" &&
+    grep -qF 'awk -v pkg="llvm22-$llvm.pkg" '\''$2 == pkg'\'' SHA256SUMS | sha256sum -c -' "$T/act" \
+    || { echo "the vm-test action does not fetch and verify the llvm22 pin from clang22"; return 1; }
   # prebuilt: the runtime pkg alone, its receipt, the install checked, the updater launched, clang22 (FileCheck), --loads, then --gate.
   awk '/install libcxx\/libcxx22-\*\.pkg dist\/swift-runtime-\*\.pkg$/ { a = NR }
        /\/usr\/local\/bin\/mavergreen check$/ { c = NR }
        /DYLD_BIND_AT_LAUNCH=1 "\$u" --background/ { u = NR }
        /install longboat\/longboat-\[0-9\]\*\.pkg$/ { l = NR }
        /sudo \/usr\/local\/mavergreen\/bin\/longboat sdk install 10\.9$/ { d = NR }
+       /install llvm22\/llvm22-\*\.pkg$/ { llvm = NR }
        /install clang22\/mavericks-clang-22-native-\*\.pkg$/ { k = NR }
        /tar -xzf \.\.\/dist\/swift-runtime-selftest\.tar\.gz/ { x = NR }
-       END { exit !(a && a < c && c < u && u < l && l < d && d < k && k <= x) }' "$T/prebuilt" \
-    || { echo "prebuilt mode does not install libcxx22 and the runtime pkg, check the install, launch the updater, install Longboat, its 10.9 SDK and clang22, then unpack the bundle, in that order"; return 1; }
+       END { exit !(a && a < c && c < u && u < l && l < d && d < llvm && llvm < k && k <= x) }' "$T/prebuilt" \
+    || { echo "prebuilt mode does not install libcxx22 and the runtime pkg, check the install, launch the updater, install Longboat, its 10.9 SDK, llvm22 and clang22, then unpack the bundle, in that order"; return 1; }
   grep -qF "pkgutil --files dev.mavergreen.swift-runtime | grep 'swift-runtime-updater\\.app/Contents/MacOS/swift-runtime-updater\$'" "$T/prebuilt" && grep -q '! grep -q .^dyld: .' "$T/prebuilt" \
     || { echo "prebuilt mode does not find the runtime's updater in its receipt and fail when dyld cannot load it"; return 1; }
   grep -qF 'got="$(pkgutil --pkg-info dev.mavergreen.swift-runtime | sed -n '"'s/^version: //p'"')"' "$T/prebuilt" && grep -q '\[ "\$got" = "\$SWIFT_FULL_VERSION" \]' "$T/prebuilt" \
@@ -114,10 +120,11 @@ check() {
        /run-selftest\.sh --gate/ { g = NR }
        /install longboat\/longboat-\[0-9\]\*\.pkg$/ { l = NR }
        /sudo \/usr\/local\/mavergreen\/bin\/longboat sdk install 10\.9$/ { d = NR }
+       /install llvm22\/llvm22-\*\.pkg$/ { llvm = NR }
        /install clang22\/mavericks-clang-22-native-\*\.pkg$/ { k = NR }
        /sh tests\/toolchain-smoke-test\.sh/ { s = NR }
-       END { exit !(a && a < b && b < c && c < l && l < d && d < k && k < m && m < g && g < s) }' "$T/compile" \
-    || { echo "vm-test does not install libcxx22 and the previous release, then this run's, check the install, install Longboat, its 10.9 SDK and clang22 (FileCheck is the gate's), build the self-test, gate, then smoke, in that order"; return 1; }
+       END { exit !(a && a < b && b < c && c < l && l < d && d < llvm && llvm < k && k < m && m < g && g < s) }' "$T/compile" \
+    || { echo "vm-test does not install libcxx22 and the previous release, then this run's, check the install, install Longboat, its 10.9 SDK, llvm22 and clang22 (FileCheck is the gate's), build the self-test, gate, then smoke, in that order"; return 1; }
   grep -q 'sudo installer -pkg' "$T/compile" || { echo "vm-test installs nothing"; return 1; }
   grep -q '\[ "\$got" = "\$SWIFT_FULL_VERSION" \]' "$T/compile" && grep -qx '          SWIFT_FULL_VERSION: ${{ needs.version.outputs.version }}' "$T/compile" \
     || { echo "vm-test does not hold the upgraded receipts to this run's version"; return 1; }
@@ -205,6 +212,11 @@ rmutant "Guard Malloc is skipped for every run of the gate" 's|^  vm-test:$|  vm
 rmutant "--loads is not run" 's/run-selftest\.sh --loads &&/true \&\&/'
 amutant "the previous release goes unfetched" 's|gh release download "\$prev"|echo "$prev"|'
 amutant "Longboat goes unfetched" 's|gh release download "\$lb"|echo "$lb"|'
+amutant "the llvm22 fetch is disabled" 's/^    - name: Fetch libcxx22.*/&\
+      if: false/'
+amutant "llvm22 goes unverified" '/awk -v pkg="llvm22-/d'
+rmutant "vm-test skips llvm22" '/install llvm22\//d'
+lmutant "prebuilt mode skips llvm22" '/install llvm22\//d'
 amutant "Longboat goes unverified" 's/grep " longboat-\$lb.pkg\\\$" SHA256SUMS | sha256sum -c -/true/'
 amutant "libcxx22 goes unverified" 's/| sha256sum -c -/| cat/'
 amutant "bundle_mode is optional" '/^  bundle_mode:$/,/^  publish:$/ s/^    required: true$/    required: false/'

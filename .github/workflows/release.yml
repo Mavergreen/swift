@@ -773,6 +773,7 @@ jobs:
             install longboat/longboat-[0-9]*.pkg
             # platform: mavericks-clang-22 .35+ (components/clang22/version) has a preinstall that refuses without Longboat's 10.9 SDK installed as dev.mavergreen.longboat.sdk10-9, the name Longboat 20261129.1+ gives it by default.
             sudo /usr/local/mavergreen/bin/longboat sdk install 10.9
+            install llvm22/llvm22-*.pkg
             install clang22/mavericks-clang-22-native-*.pkg
             # The same-run Linux runtime job built upstream's support modules with this release's Swift
             # compiler, so the upgraded swiftc can read them and compile the upstream cases.
@@ -1320,6 +1321,7 @@ jobs:
             install longboat/longboat-[0-9]*.pkg
             # platform: mavericks-clang-22 .35+ (components/clang22/version) has a preinstall that refuses without Longboat's 10.9 SDK installed as dev.mavergreen.longboat.sdk10-9, the name Longboat 20261129.1+ gives it by default.
             sudo /usr/local/mavergreen/bin/longboat sdk install 10.9
+            install llvm22/llvm22-*.pkg
             install clang22/mavericks-clang-22-native-*.pkg
             SHIPYARD_SCRIPTS="$PWD/.guest-shipyard" sh scripts/macos-tests.sh guest
             # spec: tests/run-selftest.sh's --loads -- a bundle built elsewhere must load every libswift* from this runtime, or not be gated.
