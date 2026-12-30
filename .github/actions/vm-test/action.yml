@@ -1,7 +1,7 @@
 name: vm-test
 description: >-
   What a Mac OS X 10.9 acceptance job's guest installs, fetched onto the Linux runner that boots it
-  (Mavergreen/mavericks-vm): the pinned libcxx22 and mavericks-clang-22 pkgs, Longboat's latest release, and the
+  (Mavergreen/mavericks-vm): the pinned libcxx22, llvm22 and mavericks-clang-22 pkgs, Longboat's latest release, and the
   bundle mode's own pkgs. The job checks out the repo first, and runs its guest step after this.
 
 # compile (release.yml's vm-test, the release gate): build-cross's swift-cross (the runtime pkg and selftest-support)
@@ -47,7 +47,7 @@ runs:
     # The runtime links libcxx22's libc++ and its pkg requires libcxx22 at pins.env's CLANG22_VERSION or later:
     # that release's pkg, checked against its own SHA256SUMS, installs first. Its native clang22 pkg, from the
     # same release, supplies the smoke's Mach-O readers.
-    - name: Fetch libcxx22 and mavericks-clang-22 at the pinned clang22 release
+    - name: Fetch libcxx22, llvm22 and mavericks-clang-22 at the pinned clang22 release
       env:
         GH_TOKEN: ${{ github.token }}
       shell: bash
@@ -55,7 +55,11 @@ runs:
         set -eu
         v="$(sed -n 's/^CLANG22_VERSION="\([^"]*\)".*/\1/p' pins.env)"
         [ -n "$v" ] || { echo "::error::no CLANG22_VERSION in pins.env"; exit 1; }
-        mkdir -p libcxx clang22
+        llvm="$(gh api -H 'Accept: application/vnd.github.raw+json' "repos/Mavergreen/clang-22/contents/components/llvm22/version?ref=$v")"
+        [[ "$llvm" =~ ^22\.[0-9]+\.[0-9]+-mavericks\.[0-9]+$ ]] || { echo "::error::invalid llvm22 pin for clang22 $v"; exit 1; }
+        mkdir -p libcxx llvm22 clang22
+        ( cd llvm22 && gh release download "$llvm" -R Mavergreen/llvm-22 -p "llvm22-$llvm.pkg" -p SHA256SUMS &&
+          awk -v pkg="llvm22-$llvm.pkg" '$2 == pkg' SHA256SUMS | sha256sum -c - )
         ( cd libcxx && gh release download "$v" -R Mavergreen/clang-22 -p "libcxx22-$v.pkg" -p SHA256SUMS &&
           grep " libcxx22-$v.pkg\$" SHA256SUMS | sha256sum -c - )
         ( cd clang22 && gh release download "$v" -R Mavergreen/clang-22 -p "mavericks-clang-22-native-$v.pkg" -p SHA256SUMS &&
